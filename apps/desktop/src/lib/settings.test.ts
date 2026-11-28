@@ -8,7 +8,7 @@ function memory() {
 
 describe("configurações", () => {
   it("valores fora do limite ou estragados voltam ao padrão", () => {
-    expect(validSettings({ imageDuration: 999, transitionDuration: 0, defaultRatio: "7:3" })).toEqual({ imageDuration: 60, transitionDuration: 0.1, defaultRatio: "9:16" });
+    expect(validSettings({ imageDuration: 999, transitionDuration: 0, defaultRatio: "7:3" })).toEqual({ imageDuration: 60, transitionDuration: 0.1, defaultRatio: "9:16", autoSaveMinutes: 0 });
     expect(validSettings(null)).toEqual(DEFAULT_SETTINGS);
     const storage = memory();
     storage.setItem(SETTINGS_KEY, "{nada");
@@ -16,9 +16,9 @@ describe("configurações", () => {
   });
   it("salva, passa a valer na hora e lê de novo", () => {
     const storage = memory();
-    saveSettings({ imageDuration: 3, transitionDuration: 0.8, defaultRatio: "16:9" }, storage);
-    expect(appSettings()).toEqual({ imageDuration: 3, transitionDuration: 0.8, defaultRatio: "16:9" });
-    expect(loadSettings(storage)).toEqual({ imageDuration: 3, transitionDuration: 0.8, defaultRatio: "16:9" });
+    saveSettings({ imageDuration: 3, transitionDuration: 0.8, defaultRatio: "16:9", autoSaveMinutes: 2 }, storage);
+    expect(appSettings()).toEqual({ imageDuration: 3, transitionDuration: 0.8, defaultRatio: "16:9", autoSaveMinutes: 2 });
+    expect(loadSettings(storage)).toEqual({ imageDuration: 3, transitionDuration: 0.8, defaultRatio: "16:9", autoSaveMinutes: 2 });
     saveSettings(DEFAULT_SETTINGS, storage);
   });
   it("padrões de exportação: completa o que falta", () => {

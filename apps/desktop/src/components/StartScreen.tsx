@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { AlertTriangle, Clapperboard, Clock, FolderOpen, FolderSearch, Import, Plus, Search, Settings2, WandSparkles, X } from "lucide-react";
+import { AlertTriangle, Clapperboard, Clock, FolderOpen, FolderSearch, Import, LifeBuoy, Plus, Search, Settings2, WandSparkles, X } from "lucide-react";
 import type { RecentProject } from "../lib/recent";
+import type { Recovery } from "../lib/autosave";
 import { formatWhen } from "../lib/recent";
 import { formatTimecode } from "../lib/time";
 
@@ -26,12 +27,16 @@ type Props = {
   onLocate: (project: RecentProject) => void;
   onForget: (project: RecentProject) => void;
   onSettings: () => void;
+  /** Projetos que o editor guardou sozinho e não foram salvos (fechou de repente). */
+  recoveries: Recovery[];
+  onRecover: (entry: Recovery) => void;
+  onDiscardRecovery: (entry: Recovery) => void;
 };
 
 const inTauri = () => "__TAURI_INTERNALS__" in window;
 
 /** Tela inicial: novo projeto, atalhos e projetos recentes. */
-export default function StartScreen({ version, recent, ratio, onRatioChange, onNew, onAutoAssembly, onImportMedia, onOpenDialog, onOpenRecent, onLocate, onForget, onSettings }: Props) {
+export default function StartScreen({ version, recent, ratio, onRatioChange, onNew, onAutoAssembly, onImportMedia, onOpenDialog, onOpenRecent, onLocate, onForget, onSettings, recoveries, onRecover, onDiscardRecovery }: Props) {
   const [query, setQuery] = useState("");
   const [exists, setExists] = useState<Map<string, boolean>>(new Map());
 
@@ -91,6 +96,16 @@ export default function StartScreen({ version, recent, ratio, onRatioChange, onN
           <FolderOpen size={20} /><span><strong>Abrir projeto</strong><small>Procurar um arquivo .sveproj no computador.</small></span>
         </button>
       </div>
+
+      {recoveries.length > 0 && <div className="start-recovery">
+        <h2><LifeBuoy size={15} /> Projetos não salvos para recuperar</h2>
+        {recoveries.map((entry) => <div key={entry.id} className="recovery-row">
+          <span><strong>{entry.name}</strong>
+            <small>cópia de {formatWhen(entry.savedAt)} · {entry.clips} clipe(s){entry.originalPath ? ` · ${entry.originalPath}` : " · nunca salvo"}</small></span>
+          <button className="button primary compact" onClick={() => onRecover(entry)}>Recuperar</button>
+          <button className="button secondary compact" onClick={() => onDiscardRecovery(entry)} title="Apaga a cópia de segurança (o arquivo do projeto não é tocado)">Descartar</button>
+        </div>)}
+      </div>}
 
       <div className="start-recent-head">
         <h2><Clock size={15} /> Projetos recentes</h2>

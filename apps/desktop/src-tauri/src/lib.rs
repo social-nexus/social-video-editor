@@ -44,6 +44,67 @@ fn media_file_info(app: tauri::AppHandle, paths: Vec<String>) -> Vec<MediaFileIn
     }).collect()
 }
 
+/// Pasta das cópias de segurança (dados do app, nunca a pasta do projeto).
+fn autosave_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| format!("Pasta do app indisponível: {e}"))?.join("autosave");
+    fs::create_dir_all(&dir).map_err(|e| format!("Não foi possível criar a pasta de cópias: {e}"))?;
+    Ok(dir)
+}
+
+/// Só letras, números e hífen: o id nunca vira um caminho para fora da pasta de cópias.
+fn safe_autosave_id(id: &str) -> Result<String, String> {
+    if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err("Identificador de cópia inválido.".into());
+    }
+    Ok(id.to_string())
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AutosaveEntry {
+    id: String,
+    path: String,
+    modified_ms: u64,
+}
+
+/// Grava a cópia de segurança do projeto aberto (escreve num temporário e troca, para não ficar pela metade).
+#[tauri::command]
+fn autosave_write(app: tauri::AppHandle, id: String, contents: String) -> Result<String, String> {
+    let id = safe_autosave_id(&id)?;
+    let dir = autosave_dir(&app)?;
+    let final_path = dir.join(format!("{id}.sveproj"));
+    let temp_path = dir.join(format!("{id}.tmp"));
+    fs::write(&temp_path, contents).map_err(|e| format!("Não foi possível gravar a cópia: {e}"))?;
+    fs::rename(&temp_path, &final_path).map_err(|e| format!("Não foi possível gravar a cópia: {e}"))?;
+    Ok(final_path.to_string_lossy().into_owned())
+}
+
+/// Cópias de segurança que ficaram para trás (o editor fechou sem salvar).
+#[tauri::command]
+fn autosave_list(app: tauri::AppHandle) -> Vec<AutosaveEntry> {
+    let Ok(dir) = autosave_dir(&app) else { return Vec::new() };
+    let Ok(entries) = fs::read_dir(&dir) else { return Vec::new() };
+    let mut list: Vec<AutosaveEntry> = entries.filter_map(|entry| entry.ok()).filter_map(|entry| {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("sveproj") { return None; }
+        let id = path.file_stem()?.to_str()?.to_string();
+        let modified_ms = entry.metadata().ok()?.modified().ok()?
+            .duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
+        Some(AutosaveEntry { id, path: path.to_string_lossy().into_owned(), modified_ms })
+    }).collect();
+    list.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+    list
+}
+
+/// Apaga uma cópia de segurança (depois de salvar, ao descartar ou ao recuperar e salvar).
+#[tauri::command]
+fn autosave_remove(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let id = safe_autosave_id(&id)?;
+    let path = autosave_dir(&app)?.join(format!("{id}.sveproj"));
+    if path.is_file() { fs::remove_file(&path).map_err(|e| format!("Não foi possível apagar a cópia: {e}"))?; }
+    Ok(())
+}
+
 /// Diz se cada arquivo existe (projetos recentes que foram movidos ou apagados).
 #[tauri::command]
 fn paths_exist(paths: Vec<String>) -> Vec<bool> {
@@ -98,9 +159,20 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(render::RenderState::default())
         .invoke_handler(tauri::generate_handler![
-            app_version, save_project_file, read_project_file, media_file_info, list_media_files, read_text_file, write_text_file, paths_exist,
+            app_version, save_project_file, read_project_file, media_file_info, list_media_files, read_text_file, write_text_file, paths_exist, autosave_write, autosave_list, autosave_remove,
             render::ffmpeg_info, render::probe_media, render::start_render, render::cancel_render, render::media_thumbnail
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar Social Video Editor");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn autosave_id_never_leaves_the_folder() {
+        assert!(super::safe_autosave_id("0f8e2c1a-1b2c-4d3e-9f00-123456789abc").is_ok());
+        for bad in ["", "../x", "a/b", r"a\b", "C:", "x.sveproj", &"a".repeat(65)] {
+            assert!(super::safe_autosave_id(bad).is_err(), "{bad}");
+        }
+    }
 }

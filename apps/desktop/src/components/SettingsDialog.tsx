@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AlertTriangle, CheckCircle2, Clapperboard, Download, Info, Keyboard, Loader2, Settings2, SlidersHorizontal, X } from "lucide-react";
 import {
-  appSettings, DEFAULT_EXPORT, DEFAULT_SETTINGS, FFMPEG_KEY, loadExportSettings, RATIO_OPTIONS, saveExportSettings, saveSettings,
+  appSettings, AUTO_SAVE_OPTIONS, DEFAULT_EXPORT, DEFAULT_SETTINGS, FFMPEG_KEY, loadExportSettings, RATIO_OPTIONS, saveExportSettings, saveSettings,
   type AppSettings, type ExportSettings,
 } from "../lib/settings";
 import { FRAME_RATES, QUALITY_PRESETS, RESOLUTIONS, SPEED_PRESETS } from "../lib/render";
@@ -121,6 +121,13 @@ export default function SettingsDialog({ version, recentCount, onClose, onResetP
                 {RATIO_OPTIONS.map((ratio) => <option key={ratio} value={ratio}>{ratio}</option>)}
               </select></label>
             <button className="link-button" onClick={() => setSettings(saveSettings(DEFAULT_SETTINGS))}>Voltar aos padrões</button>
+            <h3>Salvamento</h3>
+            <div className="settings-row"><span>Cópia de segurança<small>sempre ligada: guarda o projeto numa pasta do app a cada mudança; se o editor fechar sem salvar, a tela inicial oferece recuperar</small></span>
+              <b className="settings-on">Ligada</b></div>
+            <label className="settings-row"><span>Salvar sozinho no arquivo do projeto<small>só para projetos que já foram salvos uma vez</small></span>
+              <select value={settings.autoSaveMinutes} onChange={(event) => updateGeneral({ autoSaveMinutes: Number(event.target.value) })}>
+                {AUTO_SAVE_OPTIONS.map((minutes) => <option key={minutes} value={minutes}>{minutes ? `a cada ${minutes} min` : "Não (eu salvo)"}</option>)}
+              </select></label>
             <h3>Janela</h3>
             <div className="settings-row"><span>Painéis<small>Biblioteca à esquerda, Propriedades à direita, tamanhos padrão</small></span>
               <button className="button secondary compact" onClick={() => { onResetPanels(); onNotice("Painéis de volta ao arranjo padrão."); }}>Restaurar painéis</button></div>

@@ -33,11 +33,12 @@ import Splitter from "./components/Splitter";
 import { clampSide, clampTimeline, DEFAULT_DOCKS, loadDocks, loadLayout, moveDock, sameDocks, saveDocks, saveLayout, type Docks, type PanelId, type PanelLayout } from "./lib/layout";
 import UnsavedDialog from "./components/UnsavedDialog";
 import { isIdentity, validPlacement } from "./lib/placement";
+import { AUTOSAVE_DELAY_MS, newAutosaveId, readRecovery, withAutosaveMeta, type Recovery } from "./lib/autosave";
 import { validColor } from "./lib/color";
 import { validDucking } from "./lib/audio";
 import { makeTransition, mixTransitions, previousAdjacent, validTransition } from "./lib/transitions";
 import { endDrag, moveDrag, resolveDrop, type DragPayload, type DropSpot } from "./lib/dragMedia";
-import { forgetProject, loadRecent, projectFileName, rememberProject, setRecentThumb, thumbnailSource, type RecentProject } from "./lib/recent";
+import { forgetProject, loadRecent, projectFileName, rememberProject, setRecentThumb, thumbnailSource, type RecentProject, formatWhen } from "./lib/recent";
 import type { AssemblyPlan } from "./lib/autoassemble";
 
 type FileInfo = { exists: boolean; size: number };
@@ -254,10 +255,25 @@ export default function App() {
     tracks: timeline.tracks, clips: timeline.clips, captions: timeline.captions, captionStyle,
   }), [projectName, ratio, media, timeline, captionStyle]);
   useEffect(() => { setSavedKey(projectKey); }, [cleanToken]); // eslint-disable-line react-hooks/exhaustive-deps
-  const dirty = screen === "editor" && savedKey !== null && projectKey !== savedKey;
+  /** Projeto recuperado da cópia de segurança: ainda não foi salvo de verdade. */
+  const [forceDirty, setForceDirty] = useState(false);
+  const dirty = screen === "editor" && savedKey !== null && (projectKey !== savedKey || forceDirty);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
-  const markClean = () => setCleanToken((token) => token + 1);
+  const markClean = () => { setCleanToken((token) => token + 1); setForceDirty(false); };
+
+  // ---- Cópia de segurança (salvamento automático) ---------------------------------
+  /** Identificador da cópia deste projeto aberto (cada projeto aberto tem a sua). */
+  const [autosaveId, setAutosaveId] = useState<string>(() => newAutosaveId());
+  const [lastBackup, setLastBackup] = useState<number | null>(null);
+  const [recoveries, setRecoveries] = useState<Recovery[]>([]);
+  const removeBackup = (id: string) => { if (inTauri()) void invoke("autosave_remove", { id }).catch(() => undefined); };
+  /** Troca de projeto: a cópia do anterior some (ele foi salvo, descartado ou estava sem mudanças). */
+  function startBackupSession(id = newAutosaveId()) {
+    removeBackup(autosaveId);
+    setAutosaveId(id);
+    setLastBackup(null);
+  }
   const mediaCount = useMemo(() => ({
     video: media.filter((item) => item.kind === "video").length,
     image: media.filter((item) => item.kind === "image").length,
@@ -1207,6 +1223,9 @@ export default function App() {
     setProjectPath(projectFilePath);
     setNotice(`Projeto salvo com sucesso em: ${projectFilePath}`);
     markClean();
+    removeBackup(autosaveId);
+    setLastBackup(null);
+    lastFileSaveRef.current = Date.now();
     remember(projectFilePath, { name });
     void refreshThumb(projectFilePath, clips, media);
   }
@@ -1266,6 +1285,7 @@ export default function App() {
     setPreviewMode("program");
     setNotice("Projeto novo. Importe mídias ou use a montagem automática.");
     markClean();
+    startBackupSession();
   }
 
   /** Antes de sair do projeto: se houver alterações não salvas, pergunta. */
@@ -1313,7 +1333,8 @@ export default function App() {
     });
   }
 
-  async function openProjectAt(path: string): Promise<boolean> {
+  /** Abre um projeto; `recovery` = está recuperando uma cópia de segurança (volta para o arquivo original). */
+  async function openProjectAt(path: string, recovery?: Recovery): Promise<boolean> {
     try {
       const contents = await invoke<string>("read_project_file", { path });
       const data = JSON.parse(contents);
@@ -1396,12 +1417,21 @@ export default function App() {
       setPlaying(false);
       setPlayhead(0);
       setPreviewMode("program");
-      setProjectPath(path);
+      setProjectPath(recovery ? recovery.originalPath : path);
       void loadMediaDurations(restoredMedia.filter((item) => !item.missing && !item.duration));
       const missingCount = restoredMedia.filter((item) => item.missing).length;
       setNotice(missingCount ? `Projeto aberto, ${missingCount} mídia(s) ausente(s). Use Relinkar.` : "Projeto aberto com biblioteca e timeline restauradas.");
       markClean();
       setScreen("editor");
+      if (recovery) {
+        // Continua na mesma cópia e fica como "não salvo" até você salvar.
+        removeBackup(autosaveId);
+        setAutosaveId(recovery.id);
+        setForceDirty(true);
+        setNotice(`Projeto recuperado da cópia de ${formatWhen(recovery.savedAt)}. Salve para guardar${recovery.originalPath ? " no arquivo original" : ""}.`);
+        return true;
+      }
+      startBackupSession();
       const projectRatio = typeof data.ratio === "string" ? data.ratio : "9:16";
       const recentList = rememberProject({ path, name: typeof data.projectName === "string" && !isUntitled(data.projectName) ? data.projectName : projectFileName(path), ratio: projectRatio,
         openedAt: Date.now(), duration: timelineEndOf({ clips: restoredClips, captions: restoredCaptions }), clips: restoredClips.length });
@@ -1454,11 +1484,54 @@ export default function App() {
     return () => { void off.then((unlisten) => unlisten()); };
   }, []);
 
+  // Grava a cópia de segurança alguns segundos depois da última mudança.
+  useEffect(() => {
+    if (!dirty || !inTauri() || screen !== "editor") return;
+    const timer = setTimeout(() => {
+      const snapshot = withAutosaveMeta(createProjectSnapshot(), { originalPath: projectPath, savedAt: Date.now(), projectName });
+      invoke("autosave_write", { id: autosaveId, contents: JSON.stringify(snapshot) })
+        .then(() => setLastBackup(Date.now()))
+        .catch((error) => setNotice(`Não foi possível gravar a cópia de segurança: ${error}`));
+    }, AUTOSAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [projectKey, dirty, autosaveId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Tela inicial: procura cópias que ficaram para trás (o editor fechou sem salvar).
+  useEffect(() => {
+    if (screen !== "home" || !inTauri()) return;
+    let alive = true;
+    (async () => {
+      const entries = await invoke<{ id: string; path: string; modifiedMs: number }[]>("autosave_list").catch(() => []);
+      const found: Recovery[] = [];
+      for (const entry of entries) {
+        const contents = await invoke<string>("read_project_file", { path: entry.path }).catch(() => "");
+        const recovery = contents ? readRecovery(entry.id, entry.path, entry.modifiedMs, contents) : null;
+        if (recovery) found.push(recovery);
+      }
+      if (alive) setRecoveries(found);
+    })();
+    return () => { alive = false; };
+  }, [screen]);
+
+  // Salvar sozinho no arquivo do projeto (opcional, nas Configurações).
+  const lastFileSaveRef = useRef(Date.now());
+  const autoFileSaveRef = useRef<() => void>(() => undefined);
+  autoFileSaveRef.current = () => {
+    const minutes = appSettings().autoSaveMinutes;
+    if (!minutes || !projectPath || !dirtyRef.current || unsaved || exportOpen) return;
+    if (Date.now() - lastFileSaveRef.current < minutes * 60_000) return;
+    void saveProject().then((ok) => { if (ok) setNotice(`Salvo automaticamente às ${new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}.`); });
+  };
+  useEffect(() => {
+    const timer = setInterval(() => autoFileSaveRef.current(), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+
   const settingsDialog = settingsOpen && <SettingsDialog version={appVersion} recentCount={recent.length} onClose={() => setSettingsOpen(false)}
     onResetPanels={resetPanels} onNotice={setNotice}
     onClearRecent={() => { recent.forEach((project) => forgetProject(project.path)); setRecent([]); setNotice("Lista de projetos recentes limpa (os arquivos continuam onde estão)."); }} />;
   const unsavedDialog = unsaved && <UnsavedDialog projectName={projectName} action={unsaved.action} saving={savingBeforeLeave}
-    onSave={() => void saveThenLeave()} onDiscard={() => { const { run } = unsaved; setUnsaved(null); run(); }} onCancel={() => setUnsaved(null)} />;
+    onSave={() => void saveThenLeave()} onDiscard={() => { const { run } = unsaved; setUnsaved(null); removeBackup(autosaveId); run(); }} onCancel={() => setUnsaved(null)} />;
 
   if (screen === "home") return <>
     <StartScreen version={appVersion} recent={recent} ratio={ratio} onRatioChange={setRatio}
@@ -1467,6 +1540,9 @@ export default function App() {
       onImportMedia={() => startNewProject(() => void (inTauri() ? importMediaFromDisk() : inputRef.current?.click()))}
       onOpenDialog={() => void openFromHome()}
       onOpenRecent={(project) => void openProjectAt(project.path)}
+      recoveries={recoveries}
+      onRecover={(entry) => void openProjectAt(entry.path, entry)}
+      onDiscardRecovery={(entry) => { removeBackup(entry.id); setRecoveries((list) => list.filter((item) => item.id !== entry.id)); }}
       onLocate={(project) => void locateRecent(project)}
       onForget={(project) => setRecent(forgetProject(project.path))}
       onSettings={() => setSettingsOpen(true)} />
@@ -1586,7 +1662,12 @@ export default function App() {
         </div>
         <div className="project-title">
           <input aria-label="Nome do projeto" value={projectName} onChange={(event) => setProjectName(event.target.value)} />
-          <span className={`saved-dot ${dirty ? "dirty" : ""}`} title={dirty ? "Alterações não salvas" : "Tudo salvo"}></span>
+          <span className={`saved-dot ${dirty ? "dirty" : ""}`} title={dirty
+            ? `Alterações não salvas${lastBackup ? ` · cópia de segurança às ${new Date(lastBackup).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : ""}`
+            : "Tudo salvo"}></span>
+          <span className={`save-status ${dirty ? "dirty" : ""}`}>{dirty
+            ? (lastBackup ? `Não salvo · cópia de segurança às ${new Date(lastBackup).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}` : "Não salvo")
+            : "Salvo"}</span>
         </div>
         <div className="top-actions">
           <button className="button secondary" onClick={goHome} title="Fechar o projeto e voltar à tela inicial"><Home size={16} /> Início</button>

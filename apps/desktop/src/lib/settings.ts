@@ -11,6 +11,8 @@ export type AppSettings = {
   transitionDuration: number;
   /** Proporção de um projeto novo. */
   defaultRatio: string;
+  /** Salvar sozinho no arquivo do projeto a cada N minutos (0 = só a cópia de segurança). */
+  autoSaveMinutes: number;
 };
 
 export type ExportSettings = { resolution: number; fps: number; quality: string; speed: string; burnCaptions: boolean; normalize: boolean };
@@ -20,7 +22,8 @@ export const EXPORT_KEY = "sve.export";
 export const FFMPEG_KEY = "sve.ffmpegPath";
 
 export const RATIO_OPTIONS = ["9:16", "16:9", "1:1", "4:5", "3:4"];
-export const DEFAULT_SETTINGS: AppSettings = { imageDuration: 5, transitionDuration: 0.5, defaultRatio: "9:16" };
+export const DEFAULT_SETTINGS: AppSettings = { imageDuration: 5, transitionDuration: 0.5, defaultRatio: "9:16", autoSaveMinutes: 0 };
+export const AUTO_SAVE_OPTIONS = [0, 1, 2, 5, 10];
 export const DEFAULT_EXPORT: ExportSettings = { resolution: 1080, fps: 30, quality: "good", speed: "medium", burnCaptions: true, normalize: true };
 
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
@@ -36,6 +39,7 @@ export function validSettings(value: any): AppSettings {
     imageDuration: clampNumber(value?.imageDuration, 0.5, 60, DEFAULT_SETTINGS.imageDuration),
     transitionDuration: clampNumber(value?.transitionDuration, 0.1, 3, DEFAULT_SETTINGS.transitionDuration),
     defaultRatio: RATIO_OPTIONS.includes(value?.defaultRatio) ? value.defaultRatio : DEFAULT_SETTINGS.defaultRatio,
+    autoSaveMinutes: AUTO_SAVE_OPTIONS.includes(Number(value?.autoSaveMinutes)) ? Number(value.autoSaveMinutes) : DEFAULT_SETTINGS.autoSaveMinutes,
   };
 }
 
