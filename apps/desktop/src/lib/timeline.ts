@@ -164,3 +164,31 @@ export function shiftClips(clips: TimelineClip[], ids: Set<string>, shift: numbe
   if (!shift || !ids.size) return clips;
   return clips.map((clip) => ids.has(clip.id) ? { ...clip, start: roundTime(Math.max(0, clip.start + shift)) } : clip);
 }
+
+/** Velocidades oferecidas para vídeos e GIFs. */
+export const SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+
+/**
+ * Muda a velocidade de um clipe mantendo o mesmo trecho da mídia: mais rápido = clipe mais curto, mais lento = mais longo.
+ * Sem cascata, o clipe não passa por cima do próximo (fica com menos mídia: `limited`); com cascata, empurra os seguintes.
+ */
+export function changeClipSpeed(clipId: string, clips: TimelineClip[], speed: number, sourceDuration: number | null, ripple: boolean) {
+  const clip = clips.find((entry) => entry.id === clipId);
+  if (!clip || !(speed > 0)) return { clips, limited: false };
+  const span = clip.duration * clipSpeed(clip);
+  let duration = span / speed;
+  if (sourceDuration !== null) duration = Math.min(duration, (sourceDuration - clip.inPoint) / speed);
+  let limited = false;
+  let next = clips;
+  if (ripple) {
+    const followers = new Set(rippleFollowers(clip, clips).map((other) => other.id));
+    next = shiftClips(clips, followers, roundTime(Math.max(MIN_CLIP_DURATION, duration)) - clip.duration);
+  } else {
+    const later = clips.filter((other) => other.id !== clip.id && other.trackId === clip.trackId && other.start >= clip.start + clip.duration - 0.001);
+    const room = later.length ? Math.min(...later.map((other) => other.start)) - clip.start : Infinity;
+    if (duration > room + 1e-6) { duration = room; limited = true; }
+  }
+  const updated: TimelineClip = { ...clip, duration: roundTime(Math.max(MIN_CLIP_DURATION, duration)) };
+  if (speed === 1) delete updated.speed; else updated.speed = speed;
+  return { clips: next.map((entry) => entry.id === clipId ? updated : entry), limited };
+}

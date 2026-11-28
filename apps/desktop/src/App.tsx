@@ -14,7 +14,7 @@ import { DEFAULT_CAPTION_STYLE } from "./types";
 import { formatSeconds, formatTimecode, roundTime } from "./lib/time";
 import { appSettings } from "./lib/settings";
 import { fileNameOf, formatSize, kindFromFileName, kindOfFile, MEDIA_EXTENSIONS, probeMediaDuration } from "./lib/media";
-import { clipEnd, sourceDurationOf, splitClip, rippleFollowers, shiftClips } from "./lib/timeline";
+import { clipEnd, sourceDurationOf, splitClip, rippleFollowers, shiftClips , changeClipSpeed } from "./lib/timeline";
 import { clampFade, formatPercent } from "./lib/audio";
 import { formatCaptions, newCaptionAt, parseCaptions, shiftCaptions, sortCaptions, type CaptionFormat } from "./lib/captions";
 import CaptionsPanel, { CaptionOverlay } from "./components/CaptionsPanel";
@@ -738,6 +738,19 @@ export default function App() {
       if (ducking) next.ducking = ducking; else delete next.ducking;
       return next;
     }) }), ducking ? `ducking:${trackId}` : undefined);
+  }
+
+  /** Velocidade de um vídeo ou GIF (o mesmo trecho da mídia fica mais curto ou mais longo). */
+  function setClipSpeed(clipId: string, speed: number) {
+    const clip = timelineRef.current.clips.find((entry) => entry.id === clipId);
+    if (!clip || isLocked(clip.trackId)) return;
+    let limited = false;
+    editClips((current) => {
+      const result = changeClipSpeed(clipId, current, speed, sourceDurationOf(mediaOf(clip.mediaId)), ripple);
+      limited = result.limited;
+      return result.clips;
+    });
+    setNotice(`Velocidade ${String(speed).replace(".", ",")}×${limited ? ". O clipe parou no próximo e ficou com menos mídia: ligue a edição em cascata (R) para empurrar os seguintes." : "."}`);
   }
 
   /** Altura de uma trilha (ou de todas, com `trackId` null). Arrastar a borda vira um só passo de desfazer. */
@@ -2011,7 +2024,11 @@ export default function App() {
                     onChange={(event) => movePlayhead(Number(event.target.value))} disabled={!timelineEnd} />
                 </div>
               : <div className="preview-transport"><button className="button secondary compact" onClick={togglePreviewPlayback} disabled={selected?.kind !== "video"}>{previewPlaying ? "⏸ Pausar" : "▶ Reproduzir"}</button><span className="preview-time">{previewTime.toFixed(1)}s / {previewDuration.toFixed(1)}s</span><input aria-label="Posição do vídeo" type="range" min={0} max={Math.max(0, previewDuration)} step={0.1} value={Math.min(previewTime, previewDuration)} onChange={(event) => seekPreview(Number(event.target.value))} disabled={selected?.kind !== "video" || !previewDuration} /></div>}
-            <div className="preview-bottom"><span>{previewMode === "program" ? "Montagem da timeline" : selected ? selected.name : "Nenhuma mídia selecionada"}</span><span>Proporção <b>{ratio}</b></span></div>
+            <div className="preview-bottom"><span>{previewMode === "program" ? "Montagem da timeline" : selected ? selected.name : "Nenhuma mídia selecionada"}</span><label className="preview-format" title="Formato do vídeo (dá para trocar a qualquer momento; os clipes se reencaixam no quadro novo)">Formato
+              <select value={ratio} onChange={(event) => { setRatio(event.target.value); setNotice(`Formato do vídeo: ${event.target.value}.`); }}>
+                {[["9:16", "Shorts, Reels, TikTok"], ["16:9", "YouTube"], ["1:1", "Quadrado"], ["4:5", "Feed vertical"], ["3:4", "Retrato"]].map(([value, label]) =>
+                  <option key={value} value={value}>{value} · {label}</option>)}
+              </select></label></div>
           </div>
           <Splitter orientation="horizontal" label="Altura da timeline" onDrag={(delta) => resizePanel("timeline", delta)} onEnd={finishResize} onReset={() => resetPanel("timeline")} />
 
@@ -2055,6 +2072,7 @@ export default function App() {
             ripple={ripple}
             onToggleRipple={toggleRipple}
             onSetTrackHeight={setTrackHeight}
+            onSetClipSpeed={setClipSpeed}
             onRecord={() => { setPlaying(false); setRecordOpen(true); }}
             onRippleTrim={rippleTrimClip}
             onPlayheadChange={movePlayhead}

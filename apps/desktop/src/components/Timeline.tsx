@@ -11,7 +11,7 @@ import type { Caption, ClipAudio, ClipGeometry, MediaItem, TimelineClip, Track, 
 import { formatSeconds, formatTimecode, parseSeconds, roundTime } from "../lib/time";
 import {
   applyClipDrag, clampClipDuration, clipEnd, clipSpeed, maxClipDuration, nearestSnap, rippleFollowers, rippleTrim, rulerStep, snapTargetsFor, sourceDurationOf,
-  type DragMode,
+  type DragMode, SPEED_OPTIONS,
 } from "../lib/timeline";
 import { freeBounds, trackKindFor, trackLabel , DEFAULT_TRACK_HEIGHT, TRACK_HEIGHT_PRESETS, trackHeight } from "../lib/tracks";
 import { clipVolume, effectiveFades, formatPercent, trackVolume } from "../lib/audio";
@@ -84,6 +84,8 @@ type Props = {
   onRemoveCaption: (id: string) => void;
   onToggleCaptions: () => void;
   onUpdateClipAudio: (clipId: string, change: ClipAudio) => void;
+  /** Velocidade do clipe (vídeos e GIFs). */
+  onSetClipSpeed: (clipId: string, speed: number) => void;
   onSetTrackVolume: (trackId: string, volume: number) => void;
   onPlayheadChange: (seconds: number) => void;
   onNotice: (message: string) => void;
@@ -561,7 +563,11 @@ export default function Timeline(props: Props) {
               if (event.key === "Escape") { setDurationDraft(formatSeconds(selectedClip.duration)); event.currentTarget.blur(); }
             }} />s</label>
           {selectedSource !== null && <span className="clip-edit-hint">máx. {formatSeconds(maxClipDuration(selectedClip, selectedSource))}s</span>}
-          {clipSpeed(selectedClip) !== 1 && <span className="clip-edit-hint">velocidade {Math.round(clipSpeed(selectedClip) * 100)}%</span>}
+          {selectedMedia && (selectedMedia.kind === "video" || /\.gif$/i.test(selectedMedia.name)) && <label title="Mais rápido = clipe mais curto; mais lento = mais longo (o mesmo trecho da mídia)">Velocidade
+            <select value={clipSpeed(selectedClip)} aria-label="Velocidade do clipe" onChange={(event) => props.onSetClipSpeed(selectedClip.id, Number(event.target.value))}>
+              {(SPEED_OPTIONS.includes(clipSpeed(selectedClip)) ? SPEED_OPTIONS : [...SPEED_OPTIONS, clipSpeed(selectedClip)].sort((a, b) => a - b))
+                .map((speed) => <option key={speed} value={speed}>{String(speed).replace(".", ",")}×</option>)}
+            </select></label>}
           {selectedClip.inPoint > 0 && <span className="clip-edit-hint">entrada na mídia {formatSeconds(selectedClip.inPoint)}s</span>}
           <button className="button secondary compact" title="Remover clipe da timeline" onClick={() => props.onRemoveClip(selectedClip.id)}><X size={12} /> Remover</button>
         </>}

@@ -149,3 +149,27 @@ describe("edição em cascata (ripple)", () => {
     expect(shiftClips(clips, new Set(["b", "c"]), -1).map((clip) => clip.start)).toEqual([0, 2, 5, 4]);
   });
 });
+
+describe("velocidade do clipe", () => {
+  const base = (id: string, start: number, duration: number, extra = {}) => ({ id, mediaId: "m", trackId: "v", start, duration, inPoint: 0, ...extra });
+  it("mesmo trecho da mídia: 2× fica com metade da duração", async () => {
+    const { changeClipSpeed } = await import("./timeline");
+    const { clips } = changeClipSpeed("a", [base("a", 0, 4)], 2, 10, false);
+    expect(clips[0]).toMatchObject({ duration: 2, speed: 2 });
+    expect(changeClipSpeed("a", clips, 1, 10, false).clips[0]).toEqual(base("a", 0, 4));
+  });
+  it("mais lento sem cascata para no próximo; com cascata empurra", async () => {
+    const { changeClipSpeed } = await import("./timeline");
+    const clips = [base("a", 0, 4), base("b", 5, 2)];
+    const plain = changeClipSpeed("a", clips, 0.5, null, false);
+    expect(plain.clips[0].duration).toBe(5);
+    expect(plain.limited).toBe(true);
+    const rippled = changeClipSpeed("a", clips, 0.5, null, true);
+    expect(rippled.clips[0].duration).toBe(8);
+    expect(rippled.clips[1].start).toBe(9);
+  });
+  it("não passa do fim da mídia", async () => {
+    const { changeClipSpeed } = await import("./timeline");
+    expect(changeClipSpeed("a", [base("a", 0, 4, { inPoint: 8 })], 0.5, 10, false).clips[0].duration).toBe(4);
+  });
+});

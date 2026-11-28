@@ -168,7 +168,7 @@ export function buildRenderPlan(
     if (!source.text) sources.add(item.path);
     // GIF: animação repetida até o fim do clipe; outras imagens: um quadro repetido.
     if (textRender?.rate) inputs.push("-framerate", num(textRender.rate), "-start_number", "0", "-i", item.path);
-    else if (item.kind === "image" && isGif(item.path)) inputs.push("-stream_loop", "-1", "-t", num(visible), "-i", item.path);
+    else if (item.kind === "image" && isGif(item.path)) inputs.push("-stream_loop", "-1", "-t", num(visible * speed + 0.1), "-i", item.path);
     else if (item.kind === "image") inputs.push("-loop", "1", "-framerate", String(fps), "-t", num(visible), "-i", item.path);
     else inputs.push("-ss", num(clip.inPoint), "-t", num(visible * speed + 0.5), "-i", item.path);
 
@@ -177,6 +177,9 @@ export function buildRenderPlan(
       // Máquina de escrever: a sequência acaba no texto inteiro, que fica parado até o fim.
       const timing = textRender?.rate
         ? `setpts=PTS-STARTPTS,fps=${fps},tpad=stop_mode=clone:stop_duration=${num(visible)},trim=duration=${num(visible)}`
+        // GIF: repete e anda na velocidade do clipe (igual ao preview).
+        : item.kind === "image" && isGif(item.path)
+        ? `trim=duration=${num(visible * speed)},setpts=(PTS-STARTPTS)/${num(speed)}`
         : item.kind === "image"
         ? `trim=duration=${num(visible)},setpts=PTS-STARTPTS`
         : `trim=duration=${num(visible * speed)},setpts=(PTS-STARTPTS)/${num(speed)}`;

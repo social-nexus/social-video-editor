@@ -16,6 +16,9 @@ import { typedChars } from "../lib/text";
 import type { ClipChroma, ClipText } from "../types";
 import { applyChroma } from "../lib/chroma";
 import { readableUrl } from "../lib/chromaSource";
+import GifCanvas from "./GifCanvas";
+
+const isGifItem = (item: MediaItem) => /\.gif$/i.test(item.path ?? item.name);
 import { cleanPlacement, contentSize, hitsPlaced, placedBox, placedCorners, placementOf, placementTransform, snapBox, snapRotation, snapValue } from "../lib/placement";
 import { DEFAULT_GUIDES, type PreviewGuides } from "../lib/guides";
 
@@ -464,8 +467,10 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
           ? (frame.width > 0 && <TextCanvas text={clip.text} frame={frame} scale={baked} chars={typedChars(clip.text, playhead - clip.start)} style={style} />)
           : item.kind === "image"
           ? <>
-              <img className={keyedUrl ? "hidden-media" : "preview-media"} style={style} src={item.url} alt="" draggable={false}
-                onLoad={(event) => { const img = event.currentTarget; if (img.naturalWidth && img.naturalHeight) rememberAspect(item.id, img.naturalWidth / img.naturalHeight); }} />
+              {isGifItem(item) && !keyedUrl
+                ? <GifCanvas item={item} elapsed={playhead - clip.start} speed={clipSpeed(clip)} style={style} onAspect={(aspect) => rememberAspect(item.id, aspect)} />
+                : <img className={keyedUrl ? "hidden-media" : "preview-media"} style={style} src={item.url} alt="" draggable={false}
+                onLoad={(event) => { const img = event.currentTarget; if (img.naturalWidth && img.naturalHeight) rememberAspect(item.id, img.naturalWidth / img.naturalHeight); }} />}
               {keyedUrl && <ChromaCanvas url={keyedUrl} source={null} chroma={clip.chroma!} style={style} />}
             </>
           : <>
