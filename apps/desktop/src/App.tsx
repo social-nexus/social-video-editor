@@ -4,7 +4,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import type { PointerEvent as ReactPointerEvent, CSSProperties } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { AudioLines, Clapperboard, Download, Home, FolderInput, FolderOpen, FolderPlus, Image as ImageIcon, Import, Layers3, Music2, Pause, Play, Plus, Save, Settings2, Sparkles, Video, WandSparkles, X, MonitorPlay, Layers, Crop, Palette, Shuffle, Captions, SlidersHorizontal, Type } from "lucide-react";
+import { AudioLines, Clapperboard, Download, Home, FolderInput, FolderOpen, FolderPlus, Image as ImageIcon, Import, Layers3, Music2, Pause, Play, Plus, Save, Settings2, Sparkles, Video, WandSparkles, X, MonitorPlay, Layers, Crop, Palette, Shuffle, Captions, SlidersHorizontal, Type, Maximize2, Minimize2, Expand } from "lucide-react";
 import type { Caption, CaptionStyle, ClipAudio, ClipMotion, ClipGeometry, ClipPlacement, MediaItem, MediaKind, TimelineClip, TimelineState, Track, TrackKind, ClipTransition, TransitionType, ClipColor, TrackDucking, ClipText } from "./types";
 import { DEFAULT_CAPTION_STYLE } from "./types";
 import { formatSeconds, formatTimecode, roundTime } from "./lib/time";
@@ -808,6 +808,42 @@ export default function App() {
       : change.chroma ? `chroma:${clipId}` : undefined);
   }
 
+  // ---- Preview ampliado / em tela cheia ---------------------------------------------
+  const [previewExpanded, setPreviewExpanded] = useState(false);
+  const [osFullscreen, setOsFullscreen] = useState(false);
+
+  /** Liga/desliga a tela cheia do computador (no app, a janela inteira; no navegador, a página). */
+  async function setFullscreen(on: boolean) {
+    try {
+      if (inTauri()) await getCurrentWindow().setFullscreen(on);
+      else if (on) await document.documentElement.requestFullscreen?.();
+      else if (document.fullscreenElement) await document.exitFullscreen();
+      setOsFullscreen(on);
+    } catch (error) {
+      setNotice(`Não foi possível ${on ? "entrar na" : "sair da"} tela cheia: ${error}`);
+    }
+  }
+
+  /** F: preview em tela cheia (amplia e põe a janela em tela cheia); de novo, volta. */
+  async function toggleFullscreenPreview() {
+    if (osFullscreen) { await setFullscreen(false); setPreviewExpanded(false); return; }
+    setPreviewMode("program");
+    setPreviewExpanded(true);
+    await setFullscreen(true);
+  }
+
+  async function exitExpandedPreview() {
+    if (osFullscreen) await setFullscreen(false);
+    setPreviewExpanded(false);
+  }
+
+  // Saiu da tela cheia por fora (F11 do navegador, Esc do sistema): acompanha.
+  useEffect(() => {
+    const onChange = () => { if (!document.fullscreenElement && !inTauri()) setOsFullscreen(false); };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
   // ---- Narração gravada no editor ------------------------------------------------
   const [recordOpen, setRecordOpen] = useState(false);
   const [recordingSilent, setRecordingSilent] = useState(false);
@@ -1309,7 +1345,9 @@ export default function App() {
     else if (key === "arrowright") movePlayhead(roundTime(playheadRef.current + step));
     else if (key === "home") movePlayhead(0);
     else if (key === "end") movePlayhead(roundTime(timelineEndOf(timelineRef.current)));
+    else if (key === "escape" && previewExpanded) void exitExpandedPreview();
     else if (key === "escape") { setSelectedClipId(null); setSelectedCaptionId(null); }
+    else if (key === "f" && !ctrl) void toggleFullscreenPreview();
     else return;
     event.preventDefault();
   }
@@ -1818,7 +1856,7 @@ export default function App() {
         {docks.left.length > 0 && <Splitter orientation="vertical" label="Largura da coluna da esquerda" onDrag={(delta) => resizePanel("left", delta)} onEnd={finishResize} onReset={() => resetPanel("left")} />}
 
         <section className="center-column" ref={centerRef}>
-          <div className="preview-panel panel">
+          <div className={`preview-panel panel ${previewExpanded ? "expanded" : ""}`}>
             <div className="panel-heading preview-heading">
               <div><span className="eyebrow">MONITOR DE VÍDEO</span><h2>Pré-visualização</h2></div>
               <div className="preview-tools">
@@ -1828,7 +1866,10 @@ export default function App() {
                   <button role="tab" aria-selected={previewMode === "source"} className={previewMode === "source" ? "active" : ""}
                     onClick={() => { setPlaying(false); setPreviewMode("source"); }} disabled={!selected} title="Mostra a mídia selecionada na biblioteca">Mídia</button>
                 </div>
-                <button className="icon-button small" title="Ajustes do preview" onClick={() => setNotice("Ajustes de preview serão adicionados.")}><Settings2 size={16} /></button>
+                <button className={`icon-button small ${previewExpanded && !osFullscreen ? "on" : ""}`} title={previewExpanded ? "Voltar ao tamanho normal (Esc)" : "Ampliar o preview na janela"}
+                  onClick={() => previewExpanded ? void exitExpandedPreview() : setPreviewExpanded(true)}>{previewExpanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
+                <button className={`icon-button small ${osFullscreen ? "on" : ""}`} title={osFullscreen ? "Sair da tela cheia (Esc ou F)" : "Preview em tela cheia (F)"}
+                  onClick={() => void toggleFullscreenPreview()}><Expand size={15} /></button>
               </div>
             </div>
             <div className="preview-stage">

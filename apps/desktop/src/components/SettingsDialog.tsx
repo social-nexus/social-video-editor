@@ -28,6 +28,7 @@ const SHORTCUTS: [string, string][] = [
   ["Home / End", "Ir para o começo / fim"],
   ["S", "Dividir no playhead"],
   ["R", "Ligar/desligar a edição em cascata (ímã)"],
+  ["F", "Preview em tela cheia (Esc sai)"],
   ["Delete", "Remover o clipe ou a legenda selecionada"],
   ["Alt + ← / →", "Mover o clipe selecionado"],
   ["Ctrl + Z / Ctrl + Y", "Desfazer / refazer"],
