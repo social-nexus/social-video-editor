@@ -471,3 +471,40 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 
 .preview-format { display: inline-flex; align-items: center; gap: 6px; color: #858591; }
 .preview-format select { background: #1c1c24; color: #e4e4e7; border: 1px solid #34343e; border-radius: 5px; padding: 2px 4px; font-size: 9.5px; }
+
+/* Editor de corte */
+.crop-window { position: fixed; inset: 0; background: #0c0c10; display: flex; }
+.crop-waiting { align-items: center; justify-content: center; color: #8b8b96; font-size: 12px; }
+.crop-backdrop { z-index: 90; }
+.crop-modal { width: min(1100px, 94vw); height: min(760px, 90vh); background: #0c0c10; border: 1px solid #33333d; border-radius: 12px; overflow: hidden; display: flex; }
+.crop-editor { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.crop-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid #25252e; }
+.crop-title { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #d4d4d8; max-width: 260px; overflow: hidden; white-space: nowrap; }
+.crop-title svg { color: #f472b6; flex: none; }
+.crop-title b { overflow: hidden; text-overflow: ellipsis; }
+.crop-ratios { display: flex; gap: 4px; flex-wrap: wrap; flex: 1; }
+.crop-guides { display: flex; gap: 10px; }
+.crop-guides label { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; color: #c4c4cc; }
+.crop-guides input { accent-color: #ec4899; }
+.crop-area { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: repeating-conic-gradient(#14141a 0 25%, #101015 0 50%) 0 0 / 22px 22px; overflow: hidden; }
+.crop-media { position: relative; flex: none; user-select: none; touch-action: none; }
+.crop-media img, .crop-media video { width: 100%; height: 100%; display: block; object-fit: fill; pointer-events: none; }
+.crop-box { position: absolute; border: 1.5px solid #fff; cursor: move; }
+.crop-dim { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.crop-dim > div { position: absolute; box-shadow: 0 0 0 9999px #000a; }
+.crop-handle { position: absolute; width: 12px; height: 12px; background: #fff; border: 2px solid #ec4899; border-radius: 3px; transform: translate(-50%, -50%); }
+.crop-handle.nw { left: 0; top: 0; cursor: nwse-resize; } .crop-handle.n { left: 50%; top: 0; cursor: ns-resize; } .crop-handle.ne { left: 100%; top: 0; cursor: nesw-resize; }
+.crop-handle.e { left: 100%; top: 50%; cursor: ew-resize; } .crop-handle.se { left: 100%; top: 100%; cursor: nwse-resize; } .crop-handle.s { left: 50%; top: 100%; cursor: ns-resize; }
+.crop-handle.sw { left: 0; top: 100%; cursor: nesw-resize; } .crop-handle.w { left: 0; top: 50%; cursor: ew-resize; }
+.crop-line { position: absolute; pointer-events: none; }
+.crop-line.v { top: 0; bottom: 0; width: 0; border-left: 1px solid; }
+.crop-line.h { left: 0; right: 0; height: 0; border-top: 1px solid; }
+.crop-line.grid { border-color: #ffffff55; }
+.crop-line.center { border-color: #38bdf8aa; border-style: dashed; }
+.crop-line.media { border-color: #facc1566; border-style: dashed; z-index: 1; }
+.crop-size { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); background: #000c; color: #fff; font-size: 10.5px; font-variant-numeric: tabular-nums; padding: 2px 7px; border-radius: 5px; pointer-events: none; white-space: nowrap; }
+.crop-foot { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-top: 1px solid #25252e; flex-wrap: wrap; }
+.crop-time { display: inline-flex; align-items: center; gap: 8px; font-size: 10.5px; color: #c4c4cc; flex: 1; min-width: 180px; }
+.crop-time input { flex: 1; accent-color: #ec4899; }
+.crop-info { font-size: 10px; color: #858591; font-variant-numeric: tabular-nums; }
+.crop-actions { display: flex; gap: 8px; margin-left: auto; }

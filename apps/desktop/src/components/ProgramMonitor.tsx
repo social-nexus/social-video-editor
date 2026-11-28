@@ -16,6 +16,7 @@ import { typedChars } from "../lib/text";
 import type { ClipChroma, ClipText } from "../types";
 import { applyChroma } from "../lib/chroma";
 import { readableUrl } from "../lib/chromaSource";
+import { croppedAspect, cropViewBox } from "../lib/crop";
 import GifCanvas from "./GifCanvas";
 
 const isGifItem = (item: MediaItem) => /\.gif$/i.test(item.path ?? item.name);
@@ -310,7 +311,7 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
     const mask = `radial-gradient(circle at 50% 50%, transparent ${radius.toFixed(1)}px, #000 ${(radius + 0.5).toFixed(1)}px)`;
     return { maskImage: mask, WebkitMaskImage: mask };
   };
-  const sizeOf = (layer: Layer) => layer.clip.text ? textBoxFraction(layer.clip.text, frame.width || 1000, frame.height || 1000 / frameAspect) : contentSize(layer.clip.fit ?? DEFAULT_FIT, aspects.get(layer.item.id) ?? null, frameAspect);
+  const sizeOf = (layer: Layer) => layer.clip.text ? textBoxFraction(layer.clip.text, frame.width || 1000, frame.height || 1000 / frameAspect) : contentSize(layer.clip.fit ?? DEFAULT_FIT, aspects.has(layer.item.id) ? croppedAspect(aspects.get(layer.item.id)!, layer.clip.crop) : null, frameAspect);
   const selectedLayer = layers.find((layer) => layer.clip.id === selectedClipId) ?? null;
   const corners = selectedLayer && frame.width ? placedCorners(sizeOf(selectedLayer), placementOf(selectedLayer.clip), frame) : null;
   const editable = Boolean(selectedLayer && !selectedLayer.track.locked);
@@ -455,6 +456,7 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
       const transform = [motion ? motionTransform(motion) : undefined, animationTransform(anim), frameTransform(clipFrameAt(clip, playhead))].filter(Boolean).join(" ");
       const opacity = anim.opacity * (incoming ? (incoming.hideIncoming ? 0 : incoming.opacity) : 1);
       const style: CSSProperties = { objectFit: clip.fit ?? DEFAULT_FIT, transform: transform || undefined, ...(opacity < 1 ? { opacity } : {}),
+        ...(cropViewBox(clip.crop) ? { objectViewBox: cropViewBox(clip.crop) } as CSSProperties : {}),
         ...(filterOf(clip, pixel) ? { filter: filterOf(clip, pixel) } : {}) };
       // Texto: o aumento é desenhado direto nas letras (nítido) quando cabe no quadro.
       const placement = placementOf(clip);

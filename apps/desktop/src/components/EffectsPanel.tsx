@@ -2,9 +2,9 @@ import { useState } from "react";
 import { cleanPlacement, isIdentity, placementOf } from "../lib/placement";
 import { appSettings } from "../lib/settings";
 import { makeTransition, MAX_TRANSITION_DURATION, MIN_TRANSITION_DURATION, TRANSITION_TYPES } from "../lib/transitions";
-import { Clapperboard, Move, Palette, Shuffle, Sparkles } from "lucide-react";
+import { Clapperboard, Crop, Move, Palette, Shuffle, Sparkles } from "lucide-react";
 import { cleanColor, COLOR_FIELDS, COLOR_PRESETS, isNeutralColor, matchingColorPreset, NEUTRAL_COLOR } from "../lib/color";
-import type { ClipChroma, ClipLoop, LoopType } from "../types";
+import type { ClipChroma, ClipCrop, ClipLoop, LoopType } from "../types";
 import { CHROMA_SWATCHES, cleanChroma, DEFAULT_CHROMA } from "../lib/chroma";
 import { detectFromPixels, framePixels, mediaFrame, pickColor } from "../lib/chromaSource";
 import type { MediaItem } from "../types";
@@ -14,7 +14,7 @@ import type { AnimationType, ClipAnimation, ClipColor, ClipFit, ClipMotion, Moti
 import { ANIMATION_TYPES, DEFAULT_ANIMATION_DURATION, effectiveAnimations, makeAnimation, MAX_ANIMATION_DURATION, MIN_ANIMATION_DURATION } from "../lib/animations";
 import { DEFAULT_FIT, DEFAULT_INTENSITY, makeMotion, MOTION_PRESETS } from "../lib/effects";
 
-export type EffectsChange = { chroma?: ClipChroma | null; loop?: ClipLoop | null; motion?: ClipMotion | null; fit?: ClipFit; animIn?: ClipAnimation | null; animOut?: ClipAnimation | null; placement?: ClipPlacement | null; transition?: ClipTransition | null; color?: ClipColor | null };
+export type EffectsChange = { crop?: ClipCrop | null; chroma?: ClipChroma | null; loop?: ClipLoop | null; motion?: ClipMotion | null; fit?: ClipFit; animIn?: ClipAnimation | null; animOut?: ClipAnimation | null; placement?: ClipPlacement | null; transition?: ClipTransition | null; color?: ClipColor | null };
 export type ApplyAllOptions = { choice: MotionPreset | "alternate"; intensity: number; smooth: boolean; fit: ClipFit | null };
 /** Qual parte do clipe o painel mostra (cada uma é uma mini-aba em Propriedades). */
 export type EffectsSection = "frame" | "color" | "animation" | "transition";
@@ -40,6 +40,8 @@ type Props = {
   /** Mídia do clipe (para achar a cor do fundo do chroma key). */
   media: MediaItem | null;
   onNotice: (message: string) => void;
+  /** Abre o editor de corte deste clipe. */
+  onOpenCrop: (clipId: string) => void;
 };
 
 const percent = (value: number) => `${Math.round(value * 100)}%`;
@@ -147,6 +149,11 @@ export default function EffectsPanel(props: Props) {
         </div>
       </div>
       <PlacementFields clip={clip} onChange={onChange} />
+      {props.media && <div className="caption-setting"><span>Corte</span>
+        <button className="button secondary compact" onClick={() => props.onOpenCrop(clip.id)} title="Escolher o pedaço da imagem/vídeo que aparece (abre o editor de corte)">
+          <Crop size={12} /> {clip.crop ? "Editar corte…" : "Cortar…"}</button>
+        {clip.crop && <button className="link-button" onClick={() => onChange(clip.id, { crop: null })}>Tirar</button>}
+      </div>}
       <label className="caption-setting"><span>Movimento</span>
         <select value={preset} onChange={(event) => setMotion(event.target.value as MotionPreset)}>
           {MOTION_PRESETS.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}

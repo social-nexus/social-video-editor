@@ -9,12 +9,12 @@ import { emitTo, listen } from "@tauri-apps/api/event";
 import { EVENT_CLOSED, EVENT_EDIT, EVENT_READY, EVENT_STATE, EVENT_TRANSPORT, PREVIEW_LABEL, PREVIEW_QUERY, shareMedia, type PreviewEdit, type PreviewProject, type PreviewTransport } from "./lib/previewSync";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { AudioLines, Clapperboard, Download, Home, FolderInput, FolderOpen, FolderPlus, Image as ImageIcon, Import, Layers3, Music2, Pause, Play, Plus, Save, Settings2, Sparkles, Video, WandSparkles, X, MonitorPlay, Layers, Crop, Palette, Shuffle, Captions, SlidersHorizontal, Type, Minimize2, Expand, PictureInPicture2, LayoutGrid, ZoomIn, ZoomOut } from "lucide-react";
-import type { Caption, CaptionStyle, ClipAudio, ClipMotion, ClipGeometry, ClipPlacement, MediaItem, MediaKind, TimelineClip, TimelineState, Track, TrackKind, ClipTransition, TransitionType, ClipColor, TrackDucking, ClipText } from "./types";
+import type { Caption, CaptionStyle, ClipAudio, ClipMotion, ClipGeometry, ClipPlacement, MediaItem, MediaKind, TimelineClip, TimelineState, Track, TrackKind, ClipTransition, TransitionType, ClipColor, TrackDucking, ClipText, ClipCrop } from "./types";
 import { DEFAULT_CAPTION_STYLE } from "./types";
 import { formatSeconds, formatTimecode, roundTime } from "./lib/time";
 import { appSettings } from "./lib/settings";
 import { fileNameOf, formatSize, kindFromFileName, kindOfFile, MEDIA_EXTENSIONS, probeMediaDuration } from "./lib/media";
-import { clipEnd, sourceDurationOf, splitClip, rippleFollowers, shiftClips , changeClipSpeed } from "./lib/timeline";
+import { clipEnd, sourceDurationOf, splitClip, rippleFollowers, shiftClips , changeClipSpeed, clipSpeed } from "./lib/timeline";
 import { clampFade, formatPercent } from "./lib/audio";
 import { formatCaptions, newCaptionAt, parseCaptions, shiftCaptions, sortCaptions, type CaptionFormat } from "./lib/captions";
 import CaptionsPanel, { CaptionOverlay } from "./components/CaptionsPanel";
@@ -44,6 +44,9 @@ import { encodeWav, recordingFileName } from "./lib/recorder";
 import { toBase64 } from "./lib/textExport";
 import { validLoop } from "./lib/loops";
 import { validChroma } from "./lib/chroma";
+import { validCrop } from "./lib/crop";
+import CropEditor, { type CropTarget } from "./components/CropEditor";
+import { CROP_LABEL, CROP_QUERY, EVENT_CROP_APPLY, EVENT_CROP_OPEN, EVENT_CROP_READY, type CropApply } from "./components/CropWindow";
 import { AUTOSAVE_DELAY_MS, newAutosaveId, readRecovery, withAutosaveMeta, type Recovery } from "./lib/autosave";
 import { validColor } from "./lib/color";
 import { DEFAULT_DUCKING, validDucking } from "./lib/audio";
@@ -809,6 +812,7 @@ export default function App() {
       if (change.color !== undefined) { if (change.color) next.color = change.color; else delete next.color; }
       if (change.loop !== undefined) { if (change.loop) next.loop = change.loop; else delete next.loop; }
       if (change.chroma !== undefined) { if (change.chroma) next.chroma = change.chroma; else delete next.chroma; }
+      if (change.crop !== undefined) { if (change.crop) next.crop = change.crop; else delete next.crop; }
       for (const which of ["animIn", "animOut"] as const) {
         const value = change[which];
         if (value !== undefined) { if (value) next[which] = value; else delete next[which]; }
@@ -943,6 +947,47 @@ export default function App() {
     const timer = setInterval(() => void emitTo(PREVIEW_LABEL, EVENT_TRANSPORT, previewTransport()), 500);
     return () => clearInterval(timer);
   }, [previewWindowOpen, playing, playing ? 0 : playhead]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- Editor de corte (janela separada; no navegador, por cima do editor) ----------
+  const [cropTarget, setCropTarget] = useState<CropTarget | null>(null);
+  const pendingCropRef = useRef<CropTarget | null>(null);
+
+  function cropTargetOf(clipId: string): CropTarget | null {
+    const clip = timelineRef.current.clips.find((entry) => entry.id === clipId);
+    const item = clip ? mediaOf(clip.mediaId) : undefined;
+    if (!clip || !item || item.missing || clip.text || (item.kind !== "image" && item.kind !== "video")) return null;
+    return { clipId, name: item.name, url: item.url, kind: item.kind, crop: clip.crop ?? null, projectRatio: ratio,
+      ...(item.kind === "video" ? { range: { start: clip.inPoint, end: clip.inPoint + clip.duration * clipSpeed(clip) } } : {}) };
+  }
+
+  async function openCropEditor(clipId: string) {
+    const target = cropTargetOf(clipId);
+    if (!target) { setNotice("Selecione um clipe de imagem ou vídeo para cortar."); return; }
+    if (!inTauri()) { setCropTarget(target); return; }
+    const existing = await WebviewWindow.getByLabel(CROP_LABEL);
+    if (existing) { await existing.setFocus(); void emitTo(CROP_LABEL, EVENT_CROP_OPEN, target); return; }
+    pendingCropRef.current = target;
+    const created = new WebviewWindow(CROP_LABEL, { url: `index.html?${CROP_QUERY}`, title: "Cortar — Social Video Editor", width: 1100, height: 760, minWidth: 520, minHeight: 420 });
+    void created.once("tauri://error", (event) => setNotice(`Não foi possível abrir o editor de corte: ${JSON.stringify(event.payload)}`));
+  }
+
+  function applyCrop(clipId: string, crop: ClipCrop | null) {
+    editClips((current) => current.map((clip) => {
+      if (clip.id !== clipId || isLocked(clip.trackId)) return clip;
+      const next = { ...clip };
+      if (crop) next.crop = crop; else delete next.crop;
+      return next;
+    }));
+    setNotice(crop ? "Corte aplicado. Ctrl+Z desfaz." : "O clipe voltou a mostrar a mídia inteira.");
+  }
+  const applyCropRef = useRef(applyCrop);
+  applyCropRef.current = applyCrop;
+  useEffect(() => {
+    if (!inTauri()) return;
+    const offReady = listen(EVENT_CROP_READY, () => { if (pendingCropRef.current) { void emitTo(CROP_LABEL, EVENT_CROP_OPEN, pendingCropRef.current); pendingCropRef.current = null; } });
+    const offApply = listen<CropApply>(EVENT_CROP_APPLY, (event) => applyCropRef.current(event.payload.clipId, event.payload.crop));
+    return () => { void offReady.then((f) => f()); void offApply.then((f) => f()); };
+  }, []);
 
   // ---- Narração gravada no editor ------------------------------------------------
   const [recordOpen, setRecordOpen] = useState(false);
@@ -1652,6 +1697,7 @@ export default function App() {
           ...(text ? { text } : {}),
           ...(validLoop(clip.loop) ? { loop: validLoop(clip.loop)! } : {}),
           ...(!text && validChroma(clip.chroma) ? { chroma: validChroma(clip.chroma)! } : {}),
+          ...(!text && validCrop(clip.crop) ? { crop: validCrop(clip.crop)! } : {}),
           start: Math.max(0, start), duration, inPoint: Number.isFinite(inPoint) ? Math.max(0, inPoint) : 0,
           ...(Number.isFinite(speed) && speed > 0 && speed !== 1 ? { speed } : {}),
           ...(Number.isFinite(volume) && volume >= 0 && volume < 1 ? { volume } : {}),
@@ -1904,7 +1950,7 @@ export default function App() {
         cutCount={clips.filter((clip) => !isLocked(clip.trackId) && previousAdjacent(clip, clips)).length}
         onApplyTransitionAll={applyTransitionToAllCuts} onMixTransitions={mixTransitionsOnCuts}
         visualClipCount={clips.filter((clip) => !isLocked(clip.trackId) && mediaOf(clip.mediaId)?.kind !== "audio").length}
-        onApplyColorAll={applyColorToAll} onNotice={setNotice}
+        onApplyColorAll={applyColorToAll} onNotice={setNotice} onOpenCrop={(clipId) => void openCropEditor(clipId)}
         media={(() => { const item = mediaOf(visualClip.mediaId); return item && !item.missing && item.url && (item.kind === "image" || item.kind === "video") ? item : null; })()} />
         : <div className="properties-empty"><Clapperboard size={25} /><strong>Nenhum clipe selecionado</strong>
           <span>Clique num clipe de imagem ou vídeo na timeline (ou no preview) para ajustar {propsTab === "frame" ? "o enquadramento" : propsTab === "color" ? "a cor" : propsTab === "animation" ? "a animação" : "a transição"}.</span></div>)}
@@ -2073,6 +2119,7 @@ export default function App() {
             onToggleRipple={toggleRipple}
             onSetTrackHeight={setTrackHeight}
             onSetClipSpeed={setClipSpeed}
+            onOpenCrop={(clipId) => void openCropEditor(clipId)}
             onRecord={() => { setPlaying(false); setRecordOpen(true); }}
             onRippleTrim={rippleTrimClip}
             onPlayheadChange={movePlayhead}
@@ -2101,6 +2148,9 @@ export default function App() {
       {unsavedDialog}
       {settingsDialog}
       {filesOver && <div className="files-over-hint">Solte os arquivos: em qualquer lugar entram na biblioteca; numa trilha da timeline, já entram no ponto onde soltar.</div>}
+      {cropTarget && <div className="modal-backdrop crop-backdrop"><div className="crop-modal">
+        <CropEditor target={cropTarget} onCancel={() => setCropTarget(null)} onApply={(crop) => { applyCrop(cropTarget.clipId, crop); setCropTarget(null); }} />
+      </div></div>}
       {recordOpen && <RecordPanel onBegin={beginRecording} onFinish={finishRecording} onAbort={abortRecording} onClose={() => setRecordOpen(false)} />}
       {exportOpen && <ExportDialog state={timeline} media={media} captionStyle={captionStyle} ratio={ratio} projectName={projectName}
         onClose={() => setExportOpen(false)} onNotice={setNotice} />}
