@@ -16,7 +16,8 @@ import { typedChars } from "../lib/text";
 import type { ClipChroma, ClipText } from "../types";
 import { applyChroma } from "../lib/chroma";
 import { readableUrl } from "../lib/chromaSource";
-import { cleanPlacement, contentSize, hitsPlaced, placedCorners, placementOf, placementTransform, snapRotation, snapValue } from "../lib/placement";
+import { cleanPlacement, contentSize, hitsPlaced, placedBox, placedCorners, placementOf, placementTransform, snapBox, snapRotation, snapValue } from "../lib/placement";
+import { DEFAULT_GUIDES, type PreviewGuides } from "../lib/guides";
 
 /** Tolerância de dessincronia antes de reposicionar a mídia (segundos). */
 const PAUSED_TOLERANCE = 0.04;
@@ -158,6 +159,8 @@ type Props = {
   onPlacement: (clipId: string, placement: ClipPlacement, gesture: string) => void;
   /** Sem som nenhum (gravando narração com o projeto silenciado). */
   silent?: boolean;
+  /** Guias e ímã (ligadas/desligadas pelo usuário). */
+  guides?: PreviewGuides;
 };
 
 type Layer = { clip: TimelineClip; item: MediaItem; track: Track };
@@ -182,7 +185,9 @@ let gestureCount = 0;
  * - Som: vídeos e áudios de todas as trilhas não silenciadas.
  * - Edição direta: clique seleciona o clipe; arraste move, cantos redimensionam, a bolinha de cima gira.
  */
-export default function ProgramMonitor({ media, tracks, clips, playhead, playing, frameAspect, selectedClipId, onSelectClip, onPlacement, silent }: Props) {
+export default function ProgramMonitor({ media, tracks, clips, playhead, playing, frameAspect, selectedClipId, onSelectClip, onPlacement, silent, guides = DEFAULT_GUIDES }: Props) {
+  /** Linhas em que o objeto arrastado encaixou (px do quadro). */
+  const [snapLines, setSnapLines] = useState<{ x: number[]; y: number[] } | null>(null);
   const mediaById = useMemo(() => new Map(media.map((item) => [item.id, item])), [media]);
   const trackById = useMemo(() => new Map(tracks.map((track) => [track.id, track])), [tracks]);
   const [aspects, setAspects] = useState<Map<string, number>>(new Map());
@@ -378,10 +383,20 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
     const from = drag.startPlacement;
     let next: ClipPlacement;
     if (drag.mode === "move") {
-      // Ímã no centro do quadro (6 px na tela).
-      next = { ...from,
-        x: snapValue(from.x + (point.x - drag.start.x) / frame.width, [0], 6 / frame.width),
-        y: snapValue(from.y + (point.y - drag.start.y) / frame.height, [0], 6 / frame.height) };
+      const moved = { ...from, x: from.x + (point.x - drag.start.x) / frame.width, y: from.y + (point.y - drag.start.y) / frame.height };
+      const layer = layers.find((entry) => entry.clip.id === drag.clipId);
+      if (guides.objects && layer) {
+        // Ímã nos meios e bordas da tela e dos outros objetos (6 px na tela), mostrando as linhas.
+        const others = layers.filter((entry) => entry.clip.id !== drag.clipId).map((entry) => placedBox(sizeOf(entry), placementOf(entry.clip), frame));
+        const targetsX = [0, frame.width / 2, frame.width, ...others.flatMap((b) => [b.left, (b.left + b.right) / 2, b.right])];
+        const targetsY = [0, frame.height / 2, frame.height, ...others.flatMap((b) => [b.top, (b.top + b.bottom) / 2, b.bottom])];
+        const snap = snapBox(placedBox(sizeOf(layer), moved, frame), targetsX, targetsY, 6);
+        next = { ...moved, x: moved.x + snap.dx / frame.width, y: moved.y + snap.dy / frame.height };
+        setSnapLines(snap.linesX.length || snap.linesY.length ? { x: snap.linesX, y: snap.linesY } : null);
+      } else {
+        // Ímã só no centro do quadro (6 px na tela).
+        next = { ...moved, x: snapValue(moved.x, [0], 6 / frame.width), y: snapValue(moved.y, [0], 6 / frame.height) };
+      }
     } else if (drag.mode === "scale") {
       const ratio = Math.hypot(point.x - drag.center.x, point.y - drag.center.y) / drag.startDistance;
       next = { ...from, scale: snapValue(from.scale * ratio, [1], 0.02) };
@@ -395,6 +410,7 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
   function endDrag(event: ReactPointerEvent<HTMLDivElement>) {
     if (!dragRef.current) return;
     dragRef.current = null;
+    setSnapLines(null);
     setDragging(null);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
@@ -478,6 +494,29 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
         ...(editing ? { left: stage.left, top: stage.top, width: stage.right - stage.left, height: stage.bottom - stage.top } : {}),
       }}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag} />
+    {frame.width > 0 && (guides.grid || guides.center || guides.safe || (guides.objects && corners) || snapLines) && <svg className="preview-guides" width={frame.width} height={frame.height} aria-hidden="true">
+      {guides.safe && <>
+        <rect className="safe" x={frame.width * 0.05} y={frame.height * 0.05} width={frame.width * 0.9} height={frame.height * 0.9} />
+        <rect className="safe inner" x={frame.width * 0.1} y={frame.height * 0.1} width={frame.width * 0.8} height={frame.height * 0.8} />
+      </>}
+      {guides.grid && [1, 2].map((i) => <Fragment key={i}>
+        <line className="grid" x1={frame.width * i / 3} y1={0} x2={frame.width * i / 3} y2={frame.height} />
+        <line className="grid" x1={0} y1={frame.height * i / 3} x2={frame.width} y2={frame.height * i / 3} />
+      </Fragment>)}
+      {guides.center && <>
+        <line className="center" x1={frame.width / 2} y1={0} x2={frame.width / 2} y2={frame.height} />
+        <line className="center" x1={0} y1={frame.height / 2} x2={frame.width} y2={frame.height / 2} />
+      </>}
+      {guides.objects && corners && !snapLines && (() => {
+        const cx = corners.reduce((sum, c) => sum + c.x, 0) / 4, cy = corners.reduce((sum, c) => sum + c.y, 0) / 4;
+        return <>
+          <line className="object" x1={cx} y1={0} x2={cx} y2={frame.height} />
+          <line className="object" x1={0} y1={cy} x2={frame.width} y2={cy} />
+        </>;
+      })()}
+      {snapLines?.x.map((x) => <line key={`sx${x}`} className="snap" x1={x} y1={0} x2={x} y2={frame.height} />)}
+      {snapLines?.y.map((y) => <line key={`sy${y}`} className="snap" x1={0} y1={y} x2={frame.width} y2={y} />)}
+    </svg>}
     {corners && rotateHandle && <svg className={`placement-box ${editable ? "" : "locked"}`} width={frame.width} height={frame.height}>
       <polygon points={corners.map((corner) => `${corner.x},${corner.y}`).join(" ")} />
       {editable && <>

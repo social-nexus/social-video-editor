@@ -444,3 +444,27 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .preview-panel.expanded .preview-canvas { max-height: 100%; border-color: #1f1f26; }
 .preview-panel.expanded .preview-heading { height: 48px; }
 .icon-button.on { color: #f472b6; border-color: #ec4899; }
+
+/* Janela separada do preview */
+.preview-window { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #000; padding: 0; }
+.preview-window .preview-canvas { height: 100%; max-height: 100%; max-width: 100%; border: 0; border-radius: 0; }
+
+/* Guias do preview */
+.preview-guides { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 4; overflow: visible; }
+.preview-guides line, .preview-guides rect { fill: none; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.preview-guides .grid { stroke: #ffffff40; }
+.preview-guides .center { stroke: #38bdf899; stroke-dasharray: 5 4; }
+.preview-guides .object { stroke: #f472b688; stroke-dasharray: 3 4; }
+.preview-guides .snap { stroke: #ec4899; stroke-width: 1.5; }
+.preview-guides .safe { stroke: #facc1566; stroke-dasharray: 6 4; }
+.preview-guides .safe.inner { stroke: #facc1544; }
+
+/* Zoom e guias do preview */
+.preview-zoom { display: flex; align-items: center; gap: 2px; }
+.preview-zoom-value { min-width: 44px; border: 0; background: none; color: #c4c4cc; font-size: 10px; font-variant-numeric: tabular-nums; cursor: pointer; padding: 4px 2px; border-radius: 5px; }
+.preview-zoom-value:hover { background: #1f1f27; color: #fff; }
+.preview-stage { overflow: auto; justify-content: safe center; align-items: safe center; }
+.guides-menu { position: relative; }
+.guides-popover { position: absolute; right: 0; top: calc(100% + 6px); z-index: 80; min-width: 190px; background: #16161d; border: 1px solid #34343f; border-radius: 9px; padding: 9px 11px; box-shadow: 0 14px 40px #000a; display: flex; flex-direction: column; gap: 7px; }
+.guides-popover label { display: flex; align-items: center; gap: 7px; font-size: 11px; color: #d4d4d8; white-space: nowrap; cursor: pointer; }
+.guides-popover input { accent-color: #ec4899; }

@@ -135,3 +135,34 @@ export function placementFilters(p: ClipPlacement, width: number, height: number
     y: `${round(centerY, 2)}-h/2`,
   };
 }
+
+/** Caixa (alinhada aos eixos) de uma mídia posicionada, em px do quadro. */
+export type Box = { left: number; top: number; right: number; bottom: number };
+
+export function placedBox(size: { w: number; h: number }, p: ClipPlacement, frame: Frame): Box {
+  const corners = placedCorners(size, p, frame);
+  const xs = corners.map((c) => c.x), ys = corners.map((c) => c.y);
+  return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+}
+
+/**
+ * Ímã das guias: encaixa a borda ou o meio da caixa que está sendo movida nas linhas-alvo (meio e bordas
+ * do quadro, meios e bordas dos outros objetos). Devolve o quanto deslocar (px) e as linhas que encaixaram.
+ */
+export function snapBox(box: Box, targetsX: number[], targetsY: number[], tolerance: number) {
+  const axis = (low: number, high: number, targets: number[]) => {
+    const points = [low, (low + high) / 2, high];
+    let best: { delta: number; line: number } | null = null;
+    for (const point of points) for (const target of targets) {
+      const delta = target - point;
+      if (Math.abs(delta) <= tolerance && (!best || Math.abs(delta) < Math.abs(best.delta))) best = { delta, line: target };
+    }
+    if (!best) return { delta: 0, lines: [] as number[] };
+    // Todas as linhas que ficam alinhadas depois do encaixe (ex.: meio e borda ao mesmo tempo).
+    const moved = points.map((point) => point + best!.delta);
+    const lines = [...new Set(targets.filter((target) => moved.some((point) => Math.abs(point - target) < 0.5)))];
+    return { delta: best.delta, lines };
+  };
+  const x = axis(box.left, box.right, targetsX), y = axis(box.top, box.bottom, targetsY);
+  return { dx: x.delta, dy: y.delta, linesX: x.lines, linesY: y.lines };
+}

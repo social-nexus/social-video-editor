@@ -3,13 +3,16 @@
   "identifier": "default",
   "description": "Permissões mínimas da janela principal.",
   "windows": [
-    "main"
+    "main",
+    "preview"
   ],
   "permissions": [
     "core:default",
     "dialog:allow-save",
     "dialog:allow-open",
     "core:window:allow-destroy",
-    "core:window:allow-set-fullscreen"
+    "core:window:allow-set-fullscreen",
+    "core:webview:allow-create-webview-window",
+    "core:window:allow-is-fullscreen"
   ]
 }

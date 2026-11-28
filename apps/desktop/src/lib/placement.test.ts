@@ -70,3 +70,14 @@ describe("posição no quadro", () => {
     expect(rotated).toMatchObject({ x: "540-w/2", y: "1152-h/2" });
   });
 });
+
+describe("ímã das guias", () => {
+  it("encaixa o meio ou a borda mais perto e diz quais linhas alinharam", async () => {
+    const { snapBox } = await import("./placement");
+    const snap = snapBox({ left: 97, top: 10, right: 197, bottom: 60 }, [0, 150, 300], [0, 200, 400], 6);
+    expect(snap.dx).toBe(3);          // meio 147 → 150
+    expect(snap.linesX).toEqual([150]);
+    expect(snap.dy).toBe(0);
+    expect(snapBox({ left: 2, top: 0, right: 52, bottom: 10 }, [0, 150], [], 6).dx).toBe(-2); // borda → 0
+  });
+});

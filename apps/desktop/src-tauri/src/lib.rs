@@ -216,6 +216,12 @@ pub fn run() {
             render::ffmpeg_info, render::probe_media, render::start_render, render::cancel_render, render::media_thumbnail, render::media_frame,
             fonts::list_system_fonts, fonts::clear_render_files, fonts::write_render_file, fonts::caption_font
         ])
+        // Fechou o editor: a janela separada do preview fecha junto (o app não fica aberto só com ela).
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.app_handle().exit(0);
+            }
+        })
         .run(tauri::generate_context!())
         .expect("erro ao iniciar Social Video Editor");
 }

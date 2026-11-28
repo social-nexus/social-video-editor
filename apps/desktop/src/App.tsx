@@ -3,8 +3,12 @@ import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { PointerEvent as ReactPointerEvent, CSSProperties } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { GUIDE_OPTIONS, loadGuides, nextZoom, previewSize, saveGuides, ZOOM_STEPS, type PreviewGuides } from "./lib/guides";
+import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { emitTo, listen } from "@tauri-apps/api/event";
+import { EVENT_CLOSED, EVENT_EDIT, EVENT_READY, EVENT_STATE, EVENT_TRANSPORT, PREVIEW_LABEL, PREVIEW_QUERY, shareMedia, type PreviewEdit, type PreviewProject, type PreviewTransport } from "./lib/previewSync";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { AudioLines, Clapperboard, Download, Home, FolderInput, FolderOpen, FolderPlus, Image as ImageIcon, Import, Layers3, Music2, Pause, Play, Plus, Save, Settings2, Sparkles, Video, WandSparkles, X, MonitorPlay, Layers, Crop, Palette, Shuffle, Captions, SlidersHorizontal, Type, Maximize2, Minimize2, Expand } from "lucide-react";
+import { AudioLines, Clapperboard, Download, Home, FolderInput, FolderOpen, FolderPlus, Image as ImageIcon, Import, Layers3, Music2, Pause, Play, Plus, Save, Settings2, Sparkles, Video, WandSparkles, X, MonitorPlay, Layers, Crop, Palette, Shuffle, Captions, SlidersHorizontal, Type, Minimize2, Expand, PictureInPicture2, LayoutGrid, ZoomIn, ZoomOut } from "lucide-react";
 import type { Caption, CaptionStyle, ClipAudio, ClipMotion, ClipGeometry, ClipPlacement, MediaItem, MediaKind, TimelineClip, TimelineState, Track, TrackKind, ClipTransition, TransitionType, ClipColor, TrackDucking, ClipText } from "./types";
 import { DEFAULT_CAPTION_STYLE } from "./types";
 import { formatSeconds, formatTimecode, roundTime } from "./lib/time";
@@ -808,6 +812,36 @@ export default function App() {
       : change.chroma ? `chroma:${clipId}` : undefined);
   }
 
+  // ---- Zoom e guias do preview --------------------------------------------------
+  const [previewZoom, setPreviewZoom] = useState(1);
+  const [guides, setGuides] = useState<PreviewGuides>(loadGuides);
+  const [guidesOpen, setGuidesOpen] = useState(false);
+  const updateGuides = (next: PreviewGuides) => { setGuides(next); saveGuides(next); };
+  // Área disponível para o quadro (o zoom 1 cabe nela).
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const measure = () => {
+      const style = getComputedStyle(stage);
+      setStageSize({ width: stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+        height: stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [screen]);
+  const canvasSize = previewSize(stageSize, aspectOf(ratio), previewZoom);
+  // Fecha o menu de guias ao clicar fora dele.
+  useEffect(() => {
+    if (!guidesOpen) return;
+    const close = (event: PointerEvent) => { if (!(event.target as HTMLElement).closest(".guides-menu")) setGuidesOpen(false); };
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, [guidesOpen]);
+
   // ---- Preview ampliado / em tela cheia ---------------------------------------------
   const [previewExpanded, setPreviewExpanded] = useState(false);
   const [osFullscreen, setOsFullscreen] = useState(false);
@@ -826,7 +860,7 @@ export default function App() {
 
   /** F: preview em tela cheia (amplia e põe a janela em tela cheia); de novo, volta. */
   async function toggleFullscreenPreview() {
-    if (osFullscreen) { await setFullscreen(false); setPreviewExpanded(false); return; }
+    if (previewExpanded) { await exitExpandedPreview(); return; }
     setPreviewMode("program");
     setPreviewExpanded(true);
     await setFullscreen(true);
@@ -843,6 +877,59 @@ export default function App() {
     document.addEventListener("fullscreenchange", onChange);
     return () => document.removeEventListener("fullscreenchange", onChange);
   }, []);
+
+  // ---- Preview em janela separada ------------------------------------------------
+  const [previewWindowOpen, setPreviewWindowOpen] = useState(false);
+
+  async function togglePreviewWindow() {
+    const existing = await WebviewWindow.getByLabel(PREVIEW_LABEL);
+    if (existing) { await existing.destroy(); setPreviewWindowOpen(false); return; }
+    const created = new WebviewWindow(PREVIEW_LABEL, {
+      url: `index.html?${PREVIEW_QUERY}`, title: "Preview — Social Video Editor",
+      width: aspectOf(ratio) < 1 ? 480 : 960, height: aspectOf(ratio) < 1 ? 860 : 560, minWidth: 240, minHeight: 200,
+    });
+    void created.once("tauri://error", (event) => { setPreviewWindowOpen(false); setNotice(`Não foi possível abrir a janela do preview: ${JSON.stringify(event.payload)}`); });
+    setPreviewWindowOpen(true);
+    setNotice("Preview aberto numa janela separada. Arraste-a para outro monitor; duplo clique nela = tela cheia.");
+  }
+
+  const previewProject = (): PreviewProject => ({ media: shareMedia(media), tracks, clips, captions, captionStyle, ratio, projectName, selectedClipId, selectedCaptionId });
+  const previewTransport = (): PreviewTransport => ({ playhead: playheadRef.current, playing, at: Date.now(), end: timelineEndRef.current });
+
+  // A janela do preview avisa quando abre (manda tudo) e quando fecha.
+  const previewSendRef = useRef(() => undefined as void);
+  previewSendRef.current = () => {
+    void emitTo(PREVIEW_LABEL, EVENT_STATE, previewProject());
+    void emitTo(PREVIEW_LABEL, EVENT_TRANSPORT, previewTransport());
+  };
+  useEffect(() => {
+    if (!inTauri()) return;
+    const offReady = listen(EVENT_READY, () => { setPreviewWindowOpen(true); previewSendRef.current(); });
+    const offClosed = listen(EVENT_CLOSED, () => setPreviewWindowOpen(false));
+    const offEdit = listen<PreviewEdit>(EVENT_EDIT, (event) => previewEditRef.current(event.payload));
+    return () => { void offReady.then((f) => f()); void offClosed.then((f) => f()); void offEdit.then((f) => f()); };
+  }, []);
+  // Edição feita na janela do preview: aplica aqui (com desfazer), como se fosse no preview principal.
+  const previewEditRef = useRef<(edit: PreviewEdit) => void>(() => undefined);
+  previewEditRef.current = (edit) => {
+    if (edit.type === "select") selectClipFromPreview(edit.clipId);
+    else if (edit.type === "place") updatePlacement(edit.clipId, edit.placement, edit.gesture);
+    else if (edit.type === "caption-select") editCaptionFromPreview(edit.captionId);
+    else if (edit.type === "caption-move") moveCaptionInPreview(edit.captionId, edit.x, edit.y, edit.gesture);
+    else if (edit.type === "caption-all") moveAllCaptionsToPoint(edit.x, edit.y);
+  };
+  // Projeto (ou seleção) mudou: manda de novo.
+  useEffect(() => {
+    if (previewWindowOpen) void emitTo(PREVIEW_LABEL, EVENT_STATE, previewProject());
+  }, [previewWindowOpen, media, tracks, clips, captions, captionStyle, ratio, selectedClipId, selectedCaptionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Posição: ao tocar/pausar e ao mover o playhead; tocando, uma correção a cada meio segundo.
+  useEffect(() => {
+    if (!previewWindowOpen) return;
+    void emitTo(PREVIEW_LABEL, EVENT_TRANSPORT, previewTransport());
+    if (!playing) return;
+    const timer = setInterval(() => void emitTo(PREVIEW_LABEL, EVENT_TRANSPORT, previewTransport()), 500);
+    return () => clearInterval(timer);
+  }, [previewWindowOpen, playing, playing ? 0 : playhead]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- Narração gravada no editor ------------------------------------------------
   const [recordOpen, setRecordOpen] = useState(false);
@@ -987,8 +1074,10 @@ export default function App() {
 
   /** "Todas": a posição arrastada vira a do estilo e ninguém fica com posição própria. */
   function moveAllCaptionsTo() {
-    if (!captionMoveChoice) return;
-    const { x, y } = captionMoveChoice;
+    if (captionMoveChoice) moveAllCaptionsToPoint(captionMoveChoice.x, captionMoveChoice.y);
+  }
+
+  function moveAllCaptionsToPoint(x: number, y: number) {
     setCaptionStyle((style) => ({ ...style, position: "custom", x, y }));
     editCaptions((current) => current.some((caption) => caption.x !== undefined || caption.y !== undefined)
       ? current.map(({ x: _x, y: _y, ...caption }) => caption) : current);
@@ -1866,17 +1955,39 @@ export default function App() {
                   <button role="tab" aria-selected={previewMode === "source"} className={previewMode === "source" ? "active" : ""}
                     onClick={() => { setPlaying(false); setPreviewMode("source"); }} disabled={!selected} title="Mostra a mídia selecionada na biblioteca">Mídia</button>
                 </div>
-                <button className={`icon-button small ${previewExpanded && !osFullscreen ? "on" : ""}`} title={previewExpanded ? "Voltar ao tamanho normal (Esc)" : "Ampliar o preview na janela"}
-                  onClick={() => previewExpanded ? void exitExpandedPreview() : setPreviewExpanded(true)}>{previewExpanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
-                <button className={`icon-button small ${osFullscreen ? "on" : ""}`} title={osFullscreen ? "Sair da tela cheia (Esc ou F)" : "Preview em tela cheia (F)"}
-                  onClick={() => void toggleFullscreenPreview()}><Expand size={15} /></button>
+                {previewMode === "program" && <div className="preview-zoom" role="group" aria-label="Zoom do preview">
+                  <button className="icon-button small" title="Diminuir o zoom do preview (Ctrl + roda do mouse)" disabled={previewZoom <= ZOOM_STEPS[0]}
+                    onClick={() => setPreviewZoom((zoom) => nextZoom(zoom, -1))}><ZoomOut size={14} /></button>
+                  <button className="preview-zoom-value" title="Clique para caber na área" onClick={() => setPreviewZoom(1)}>{previewZoom === 1 ? "Caber" : `${Math.round(previewZoom * 100)}%`}</button>
+                  <button className="icon-button small" title="Aumentar o zoom do preview (Ctrl + roda do mouse)" disabled={previewZoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
+                    onClick={() => setPreviewZoom((zoom) => nextZoom(zoom, 1))}><ZoomIn size={14} /></button>
+                </div>}
+                {previewMode === "program" && <div className="guides-menu">
+                  <button className={`icon-button small ${guidesOpen ? "on" : ""}`} title="Guias: meio da tela, meios dos objetos, grade e área segura"
+                    onClick={() => setGuidesOpen((open) => !open)}><LayoutGrid size={15} /></button>
+                  {guidesOpen && <div className="guides-popover" role="dialog" aria-label="Guias do preview">
+                    <span className="eyebrow">GUIAS</span>
+                    {GUIDE_OPTIONS.map((option) => <label key={option.key} title={option.hint}>
+                      <input type="checkbox" checked={guides[option.key]} onChange={(event) => updateGuides({ ...guides, [option.key]: event.target.checked })} /> {option.label}</label>)}
+                  </div>}
+                </div>}
+                <button className={`icon-button small ${previewExpanded ? "on" : ""}`} title={previewExpanded ? "Sair da tela cheia (Esc ou F)" : "Preview em tela cheia (F)"}
+                  onClick={() => void toggleFullscreenPreview()}>{previewExpanded ? <Minimize2 size={15} /> : <Expand size={15} />}</button>
+                {inTauri() && <button className={`icon-button small ${previewWindowOpen ? "on" : ""}`}
+                  title={previewWindowOpen ? "Fechar a janela separada do preview" : "Abrir o preview numa janela separada (para outro monitor)"}
+                  onClick={() => void togglePreviewWindow()}><PictureInPicture2 size={15} /></button>}
               </div>
             </div>
-            <div className="preview-stage">
-              <div className={`preview-canvas ratio-${ratio.replace(":", "-")}`}>
+            <div className={`preview-stage ${previewZoom !== 1 ? "zoomed" : ""}`} ref={stageRef} onWheel={(event) => {
+              if (!(event.ctrlKey || event.metaKey) || previewMode !== "program") return;
+              event.preventDefault();
+              setPreviewZoom((zoom) => nextZoom(zoom, event.deltaY < 0 ? 1 : -1));
+            }}>
+              <div className={`preview-canvas ratio-${ratio.replace(":", "-")}`}
+                style={previewMode === "program" && canvasSize ? { width: canvasSize.width, height: canvasSize.height, maxWidth: "none", maxHeight: "none", flex: "none" } : undefined}>
                 {previewMode === "program"
                   ? <><ProgramMonitor media={media} tracks={tracks} clips={clips} playhead={playhead} playing={playing}
-                      frameAspect={aspectOf(ratio)} selectedClipId={selectedClipId} onSelectClip={selectClipFromPreview} onPlacement={updatePlacement} silent={recordingSilent} />
+                      frameAspect={aspectOf(ratio)} selectedClipId={selectedClipId} onSelectClip={selectClipFromPreview} onPlacement={updatePlacement} silent={recordingSilent} guides={guides} />
                     <CaptionOverlay captions={captions} playhead={playhead} style={captionStyle} selectedId={selectedCaptionId} onSelect={editCaptionFromPreview}
                       onMove={moveCaptionInPreview} onMoveEnd={(captionId, x, y) => setCaptionMoveChoice({ captionId, x, y })} />
                     {captionMoveChoice && <div className="caption-move-choice" role="dialog" aria-label="Aplicar a nova posição">
