@@ -1,3 +1,4 @@
+import { isVariableFont } from "./fonts";
 import type { Caption, CaptionAnimation, CaptionStyle } from "../types";
 import { captionsAt } from "./captions";
 
@@ -163,6 +164,7 @@ export function validCaptionStyle(saved: any, defaults: CaptionStyle): CaptionSt
     outline: value.outline === undefined ? defaults.outline : Boolean(value.outline),
     uppercase: Boolean(value.uppercase),
     weight: pick(value.weight, ["bold", "black"] as const, defaults.weight),
+    font: typeof value.font === "string" && value.font.trim() && !isVariableFont(value.font) ? value.font.trim().slice(0, 80) : defaults.font,
     animation: pick(value.animation, ["none", "pop", "fade", "rise"] as const, defaults.animation),
   };
 }

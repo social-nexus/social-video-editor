@@ -1,3 +1,6 @@
+import { prepareTextRenders, toBase64 } from "../lib/textExport";
+import { captionWeight, SEGOE, STATIC_FONT_FILES } from "../lib/fonts";
+import type { CaptionFontInfo } from "../lib/assCaptions";
 import { FFMPEG_KEY, loadExportSettings, saveExportSettings, type ExportSettings } from "../lib/settings";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -118,10 +121,19 @@ export default function ExportDialog({ state, media, captionStyle, ratio, projec
       const paths = [...new Set(state.clips.map((clip) => media.find((item) => item.id === clip.mediaId)?.path).filter((path): path is string => Boolean(path)))];
       const infos = await invoke<ProbeInfo[]>("probe_media", { ffmpeg: ffmpeg.path, paths });
       const probes = new Map(paths.map((path, index) => [path, infos[index]]));
-      const plan = buildRenderPlan(state, media, probes, settings, duration, captionsForExport);
+      // Textos: desenhados agora, no tamanho do vídeo (mesmo desenho do preview).
+      const texts = await prepareTextRenders(state, settings.width, settings.height);
+      // Fonte das legendas: a do editor vai sozinha numa pasta temporária (no peso certo).
+      let captionFont: CaptionFontInfo | null = null;
+      const fontFile = captionsForExport ? STATIC_FONT_FILES[captionsForExport.font]?.[captionWeight(captionsForExport.font, captionsForExport.weight)] : undefined;
+      if (captionsForExport && captionsForExport.font !== SEGOE) {
+        const data = fontFile ? await fetch(`/fonts/${fontFile}`).then((response) => response.arrayBuffer()).then(toBase64) : undefined;
+        captionFont = await invoke<CaptionFontInfo>("caption_font", { family: captionsForExport.font, data });
+      }
+      const plan = buildRenderPlan(state, media, probes, settings, duration, captionsForExport, texts, captionFont);
       outputRef.current = target;
       setPhase({ kind: "rendering", done: 0, startedAt: Date.now() });
-      await invoke("start_render", { job: { ffmpeg: ffmpeg.path, inputs: plan.inputs, filter: plan.filter, outputArgs: plan.outputArgs, output: target, sources: plan.sources, ass: plan.ass } });
+      await invoke("start_render", { job: { ffmpeg: ffmpeg.path, inputs: plan.inputs, filter: plan.filter, outputArgs: plan.outputArgs, output: target, sources: plan.sources, ass: plan.ass, bundledCaptionFont: Boolean(fontFile) } });
     } catch (error) {
       setPhase({ kind: "error", message: String(error) });
     }

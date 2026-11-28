@@ -45,6 +45,9 @@ pub struct RenderJob {
     sources: Vec<String>,
     /// Legendas em ASS (opcional). O filtro usa {{ASS_FILE}} e {{FONTS_DIR}} no lugar dos caminhos.
     ass: Option<String>,
+    /// A fonte das legendas é uma das do editor (preparada por `caption_font` numa pasta só dela).
+    #[serde(default)]
+    bundled_caption_font: bool,
 }
 
 /// Caminho dentro de um valor de filtro do ffmpeg entre aspas simples ('C\:/pasta/arquivo').
@@ -164,7 +167,9 @@ pub fn start_render(app: tauri::AppHandle, state: State<RenderState>, job: Rende
     let mut filter = job.filter.clone();
     if let Some(ass) = &job.ass {
         std::fs::write(&ass_path, ass).map_err(|e| format!("Não foi possível preparar as legendas: {e}"))?;
-        filter = filter.replace("{{ASS_FILE}}", &filter_path_value(&ass_path)).replace("{{FONTS_DIR}}", &fonts_dir_option());
+        filter = filter.replace("{{ASS_FILE}}", &filter_path_value(&ass_path)).replace("{{FONTS_DIR}}", &if job.bundled_caption_font {
+            format!(":fontsdir='{}'", filter_path_value(&crate::fonts::caption_font_dir()?))
+        } else { fonts_dir_option() });
     }
     std::fs::write(&filter_path, &filter).map_err(|e| format!("Não foi possível preparar a exportação: {e}"))?;
     let filter_arg = filter_path.to_string_lossy().into_owned();

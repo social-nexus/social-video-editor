@@ -4,11 +4,13 @@ import { appSettings } from "../lib/settings";
 import { makeTransition, MAX_TRANSITION_DURATION, MIN_TRANSITION_DURATION, TRANSITION_TYPES } from "../lib/transitions";
 import { Clapperboard, Move, Palette, Shuffle, Sparkles } from "lucide-react";
 import { cleanColor, COLOR_FIELDS, COLOR_PRESETS, isNeutralColor, matchingColorPreset, NEUTRAL_COLOR } from "../lib/color";
+import type { ClipLoop, LoopType } from "../types";
+import { LOOP_TYPES, makeLoop } from "../lib/loops";
 import type { AnimationType, ClipAnimation, ClipColor, ClipFit, ClipMotion, MotionPreset, TimelineClip, ClipPlacement, ClipTransition, TransitionType } from "../types";
 import { ANIMATION_TYPES, DEFAULT_ANIMATION_DURATION, effectiveAnimations, makeAnimation, MAX_ANIMATION_DURATION, MIN_ANIMATION_DURATION } from "../lib/animations";
 import { DEFAULT_FIT, DEFAULT_INTENSITY, makeMotion, MOTION_PRESETS } from "../lib/effects";
 
-export type EffectsChange = { motion?: ClipMotion | null; fit?: ClipFit; animIn?: ClipAnimation | null; animOut?: ClipAnimation | null; placement?: ClipPlacement | null; transition?: ClipTransition | null; color?: ClipColor | null };
+export type EffectsChange = { loop?: ClipLoop | null; motion?: ClipMotion | null; fit?: ClipFit; animIn?: ClipAnimation | null; animOut?: ClipAnimation | null; placement?: ClipPlacement | null; transition?: ClipTransition | null; color?: ClipColor | null };
 export type ApplyAllOptions = { choice: MotionPreset | "alternate"; intensity: number; smooth: boolean; fit: ClipFit | null };
 /** Qual parte do clipe o painel mostra (cada uma é uma mini-aba em Propriedades). */
 export type EffectsSection = "frame" | "color" | "animation" | "transition";
@@ -56,6 +58,31 @@ function AnimationField({ which, clip, onChange }: { which: "animIn" | "animOut"
   </>;
 }
 
+/** Efeito contínuo: repete enquanto o clipe está na tela. */
+function LoopField({ clip, onChange }: { clip: TimelineClip; onChange: (clipId: string, change: EffectsChange) => void }) {
+  const loop = clip.loop;
+  const set = (type: LoopType | "none", speed = loop?.speed ?? 1, strength = loop?.strength ?? 1) =>
+    onChange(clip.id, { loop: type === "none" ? null : makeLoop(type, speed, strength) });
+  return <>
+    <label className="caption-setting"><span>Contínuo</span>
+      <select value={loop?.type ?? "none"} aria-label="Efeito contínuo" title="Repete enquanto o clipe está na tela"
+        onChange={(event) => set(event.target.value as LoopType | "none")}>
+        <option value="none">Nenhum</option>
+        {LOOP_TYPES.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
+      </select></label>
+    {loop && <>
+      <label className="caption-setting"><span>Ritmo</span>
+        <input type="range" min={0.25} max={4} step={0.05} value={loop.speed} aria-label="Ritmo do efeito contínuo"
+          onChange={(event) => set(loop.type, Number(event.target.value))} />
+        <b>{percent(loop.speed)}</b></label>
+      <label className="caption-setting"><span>Força</span>
+        <input type="range" min={0.1} max={2} step={0.05} value={loop.strength} aria-label="Força do efeito contínuo"
+          onChange={(event) => set(loop.type, loop.speed, Number(event.target.value))} />
+        <b>{percent(loop.strength)}</b></label>
+    </>}
+  </>;
+}
+
 /** Ajustes do clipe selecionado: uma parte por mini-aba (enquadrar, animação ou transição). */
 export default function EffectsPanel(props: Props) {
   const { section, clip, locked, imageClipCount, onChange, onApplyAll, onCopyAnimations } = props;
@@ -84,10 +111,11 @@ export default function EffectsPanel(props: Props) {
   </div>;
 
   if (section === "animation") return <div className="tools-card effects-card">
-    <div className="tools-title"><Sparkles size={15} /> Animação de entrada e saída</div>
+    <div className="tools-title"><Sparkles size={15} /> Animação</div>
     <fieldset disabled={locked} className="effects-fields">
       <AnimationField which="animIn" clip={clip} onChange={onChange} />
       <AnimationField which="animOut" clip={clip} onChange={onChange} />
+      <LoopField clip={clip} onChange={onChange} />
     </fieldset>
     {imageClipCount > 1 && <div className="effects-batch">
       <button className="button secondary compact full-width" onClick={() => onCopyAnimations(clip.id)}

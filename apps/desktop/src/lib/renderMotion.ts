@@ -1,6 +1,7 @@
 import type { AnimationType, ClipMotion, ClipTransition, TimelineClip } from "../types";
 import { transitionMotionExpr, transitionMoves } from "./transitions";
 import { effectiveAnimations } from "./animations";
+import { loopExpr } from "./loops";
 
 /**
  * Expressões do ffmpeg (variável `t` = segundos desde o início do clipe) com a mesma
@@ -68,14 +69,15 @@ export type ClipTransformExpr = { scale: string; sx: string; sy: string; x: stri
 /** Transições que mexem neste clipe: a de entrada (no começo) e a do próximo clipe (depois do fim). */
 export type TransitionTerms = { incoming?: ClipTransition | null; outgoing?: ClipTransition | null };
 
-export function clipTransformExpr(clip: Pick<TimelineClip, "duration" | "motion" | "animIn" | "animOut">, length = clip.duration,
+export function clipTransformExpr(clip: Pick<TimelineClip, "duration" | "motion" | "animIn" | "animOut" | "loop">, length = clip.duration,
   transitions: TransitionTerms = {}): ClipTransformExpr | null {
   const incoming = transitions.incoming && transitionMoves(transitions.incoming.type) ? transitions.incoming : null;
   const outgoing = transitions.outgoing && transitionMoves(transitions.outgoing.type) ? transitions.outgoing : null;
-  if (!clip.motion && !clip.animIn && !clip.animOut && !incoming && !outgoing) return null;
+  if (!clip.motion && !clip.animIn && !clip.animOut && !clip.loop && !incoming && !outgoing) return null;
   const kb = clip.motion ? motionExpr(clip.motion, length) : STILL;
   const { inDur, outDur } = effectiveAnimations({ ...clip, duration: length });
-  let anim = STILL;
+  // Efeito contínuo por dentro da entrada/saída (igual ao preview).
+  let anim = clip.loop ? loopExpr(clip.loop) : STILL;
   if (clip.animIn && inDur > 0) anim = combine(anim, entryExpr(clip.animIn.type, inDur));
   if (clip.animOut && outDur > 0) anim = combine(anim, exitExpr(clip.animOut.type, outDur, length));
   // Transição por fora de tudo: translate(tr) scale(ts·sx, ts·sy), depois a animação e o Ken Burns.

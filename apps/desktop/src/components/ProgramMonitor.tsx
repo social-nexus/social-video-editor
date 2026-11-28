@@ -10,6 +10,10 @@ import { clipFrameAt, DEFAULT_FIT, frameTransform } from "../lib/effects";
 import { animationTransform, clipAnimationAt } from "../lib/animations";
 import { effectiveTransition, motionTransform, pixelBlocks, transitionLook, transitionMotion, transitionProgress, type TransitionMotion } from "../lib/transitions";
 import { contrastFactor, isNeutralColor, svgMatrixValues } from "../lib/color";
+import { bakedScale, drawText, textBoxFraction } from "../lib/textRender";
+import { ensureFont } from "../lib/fonts";
+import { typedChars } from "../lib/text";
+import type { ClipText } from "../types";
 import { cleanPlacement, contentSize, hitsPlaced, placedCorners, placementOf, placementTransform, snapRotation, snapValue } from "../lib/placement";
 
 /** Tolerância de dessincronia antes de reposicionar a mídia (segundos). */
@@ -62,6 +66,24 @@ function SyncedMedia({ kind, url, clip, playhead, playing, muted, volume, visibl
     ? <video ref={ref} className={visible ? "preview-media" : "hidden-media"} style={style} src={url} preload="auto" playsInline
         onLoadedMetadata={(event) => { const v = event.currentTarget; if (v.videoWidth && v.videoHeight) onAspect?.(v.videoWidth / v.videoHeight); }} />
     : <audio ref={ref} src={url} preload="auto" />;
+}
+
+/** Texto desenhado num canvas do tamanho do quadro (mesmo desenho da exportação). */
+function TextCanvas({ text, frame, scale, chars, style }: { text: ClipText; frame: { width: number; height: number }; scale: number; chars: number; style: CSSProperties }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [fontReady, setFontReady] = useState(0);
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const width = Math.max(2, Math.round(frame.width * dpr)), height = Math.max(2, Math.round(frame.height * dpr));
+  useEffect(() => {
+    let alive = true;
+    void ensureFont(text.style.font, text.style.weight, text.style.italic).then(() => { if (alive) setFontReady((n) => n + 1); });
+    return () => { alive = false; };
+  }, [text.style.font, text.style.weight, text.style.italic]);
+  useEffect(() => {
+    const ctx = ref.current?.getContext("2d");
+    if (ctx) drawText(ctx, text, width, height, { scale, chars });
+  }, [text, width, height, scale, chars, fontReady]);
+  return <canvas ref={ref} className="preview-media preview-text" width={width} height={height} style={style} />;
 }
 
 type Props = {
@@ -129,7 +151,10 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
     return () => observer.disconnect();
   }, []);
 
+  // Texto: não tem arquivo; a "mídia" é o próprio desenho.
+  const textItem = (clip: TimelineClip): MediaItem => ({ id: `text:${clip.id}`, file: null, path: null, url: "", name: "Texto", kind: "image", size: 0 });
   const playable = (clip: TimelineClip) => {
+    if (clip.text) return textItem(clip);
     const item = mediaById.get(clip.mediaId);
     return item && !item.missing && item.url ? item : null;
   };
@@ -192,7 +217,7 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
     const mask = `radial-gradient(circle at 50% 50%, transparent ${radius.toFixed(1)}px, #000 ${(radius + 0.5).toFixed(1)}px)`;
     return { maskImage: mask, WebkitMaskImage: mask };
   };
-  const sizeOf = (layer: Layer) => contentSize(layer.clip.fit ?? DEFAULT_FIT, aspects.get(layer.item.id) ?? null, frameAspect);
+  const sizeOf = (layer: Layer) => layer.clip.text ? textBoxFraction(layer.clip.text, frame.width || 1000, frame.height || 1000 / frameAspect) : contentSize(layer.clip.fit ?? DEFAULT_FIT, aspects.get(layer.item.id) ?? null, frameAspect);
   const selectedLayer = layers.find((layer) => layer.clip.id === selectedClipId) ?? null;
   const corners = selectedLayer && frame.width ? placedCorners(sizeOf(selectedLayer), placementOf(selectedLayer.clip), frame) : null;
   const editable = Boolean(selectedLayer && !selectedLayer.track.locked);
@@ -327,8 +352,14 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
       const opacity = anim.opacity * (incoming ? (incoming.hideIncoming ? 0 : incoming.opacity) : 1);
       const style: CSSProperties = { objectFit: clip.fit ?? DEFAULT_FIT, transform: transform || undefined, ...(opacity < 1 ? { opacity } : {}),
         ...(filterOf(clip, pixel) ? { filter: filterOf(clip, pixel) } : {}) };
-      const layer = <div className="preview-layer" style={{ transform: placementTransform(clip.placement) }}>
-        {item.kind === "image"
+      // Texto: o aumento é desenhado direto nas letras (nítido) quando cabe no quadro.
+      const placement = placementOf(clip);
+      const baked = clip.text && frame.width ? bakedScale(clip.text, placement.scale, frame.width, frame.height) : 1;
+      const layerPlacement = baked !== 1 ? { ...placement, scale: placement.scale / baked } : clip.placement;
+      const layer = <div className="preview-layer" style={{ transform: placementTransform(layerPlacement) }}>
+        {clip.text
+          ? (frame.width > 0 && <TextCanvas text={clip.text} frame={frame} scale={baked} chars={typedChars(clip.text, playhead - clip.start)} style={style} />)
+          : item.kind === "image"
           ? <img className="preview-media" style={style} src={item.url} alt="" draggable={false}
               onLoad={(event) => { const img = event.currentTarget; if (img.naturalWidth && img.naturalHeight) rememberAspect(item.id, img.naturalWidth / img.naturalHeight); }} />
           : <SyncedMedia kind="video" url={item.url} clip={clip} playhead={playhead} playing={playing}

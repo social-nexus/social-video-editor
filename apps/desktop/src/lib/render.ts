@@ -4,9 +4,10 @@ import { activeDucking, clipVolume, duckGainExpr, effectiveFades, trackAudible, 
 import { clipTransformExpr, fadeBlend, motionFilters } from "./renderMotion";
 import { effectiveAnimations } from "./animations";
 import { effectiveTransition, extensionAfter, outgoingTransition, pixelateFilters, pixelBlockExprs, transitionBlendExprs } from "./transitions";
-import { buildAssCaptions } from "./assCaptions";
+import { buildAssCaptions, type CaptionFontInfo } from "./assCaptions";
 import { isIdentity, placementFilters } from "./placement";
 import { colorFilters, isNeutralColor } from "./color";
+import { loopFades } from "./loops";
 
 /** Qualidade da exportação (CRF do x264: menor = melhor e maior). */
 export const QUALITY_PRESETS = [
@@ -42,6 +43,13 @@ export type RenderSettings = {
 };
 
 export type ProbeInfo = { hasVideo: boolean; hasAudio: boolean };
+
+/**
+ * Texto já desenhado em PNG (do tamanho do quadro) para a exportação.
+ * `rate`: sequência de quadros da máquina de escrever (caminho com %04d), em quadros por segundo.
+ * `scale`: aumento já desenhado nas letras (o resto do aumento fica para a posição).
+ */
+export type TextRender = { path: string; rate?: number; scale: number };
 
 export type RenderPlan = {
   inputs: string[];
@@ -102,7 +110,7 @@ function fitFilter(clip: TimelineClip, width: number, height: number) {
  */
 export function buildRenderPlan(
   state: TimelineState, media: MediaItem[], probes: Map<string, ProbeInfo>, settings: RenderSettings, duration: number,
-  captionStyle: CaptionStyle | null = null,
+  captionStyle: CaptionStyle | null = null, texts: Map<string, TextRender> = new Map(), captionFont: CaptionFontInfo | null = null,
 ): RenderPlan {
   const { width, height, fps } = settings;
   const mediaById = new Map(media.map((item) => [item.id, item]));
@@ -128,12 +136,24 @@ export function buildRenderPlan(
   const ducking = activeDucking(state.tracks);
   const voice = ducking ? voiceRanges(state.clips.filter((clip) => clip.start < total), ducking.voiceTracks, ducking.ducking.fade) : [];
 
-  clips.forEach((clip) => {
-    const item = mediaById.get(clip.mediaId);
-    const track = trackById.get(clip.trackId);
+  let textLayers = 0;
+  clips.forEach((source) => {
+    const track = trackById.get(source.trackId);
+    // Texto: a "mídia" é o PNG desenhado pelo editor (sem ele, ainda não foi preparado: fica de fora).
+    const textRender = source.text ? texts.get(source.id) : undefined;
+    if (source.text) {
+      if (track?.kind === "video" && !track.hidden) textLayers++;
+      if (!textRender) return;
+    }
+    const item: MediaItem | undefined = source.text
+      ? { id: `text:${source.id}`, file: null, path: textRender!.path, url: "", name: "Texto", kind: "image", size: 0 }
+      : mediaById.get(source.mediaId);
+    // Aumento já desenhado nas letras: a posição só aplica o que falta.
+    const clip = textRender && textRender.scale !== 1 && source.placement
+      ? { ...source, placement: { ...source.placement, scale: source.placement.scale / textRender.scale } } : source;
     if (!item || !track) return;
     if (item.missing || !item.path) { missing++; return; }
-    const probe = probes.get(item.path) ?? { hasVideo: item.kind !== "audio", hasAudio: item.kind !== "image" };
+    const probe = source.text ? { hasVideo: true, hasAudio: false } : probes.get(item.path) ?? { hasVideo: item.kind !== "audio", hasAudio: item.kind !== "image" };
     const length = Math.min(clip.duration, total - clip.start);
     const speed = clipSpeed(clip);
     const showsImage = track.kind === "video" && !track.hidden && item.kind !== "audio" && probe.hasVideo;
@@ -144,15 +164,19 @@ export function buildRenderPlan(
     const visible = length + extension;
 
     const index = inputs.filter((arg) => arg === "-i").length;
-    sources.add(item.path);
+    if (!source.text) sources.add(item.path);
     // GIF: animação repetida até o fim do clipe; outras imagens: um quadro repetido.
-    if (item.kind === "image" && isGif(item.path)) inputs.push("-stream_loop", "-1", "-t", num(visible), "-i", item.path);
+    if (textRender?.rate) inputs.push("-framerate", num(textRender.rate), "-start_number", "0", "-i", item.path);
+    else if (item.kind === "image" && isGif(item.path)) inputs.push("-stream_loop", "-1", "-t", num(visible), "-i", item.path);
     else if (item.kind === "image") inputs.push("-loop", "1", "-framerate", String(fps), "-t", num(visible), "-i", item.path);
     else inputs.push("-ss", num(clip.inPoint), "-t", num(visible * speed + 0.5), "-i", item.path);
 
     if (showsImage) {
       const label = `v${overlays}`;
-      const timing = item.kind === "image"
+      // Máquina de escrever: a sequência acaba no texto inteiro, que fica parado até o fim.
+      const timing = textRender?.rate
+        ? `setpts=PTS-STARTPTS,fps=${fps},tpad=stop_mode=clone:stop_duration=${num(visible)},trim=duration=${num(visible)}`
+        : item.kind === "image"
         ? `trim=duration=${num(visible)},setpts=PTS-STARTPTS`
         : `trim=duration=${num(visible * speed)},setpts=(PTS-STARTPTS)/${num(speed)}`;
       // Vídeo que acaba antes do fim da transição: segura o último quadro.
@@ -196,6 +220,8 @@ export function buildRenderPlan(
           const windows: [number, number][] = [];
           if (clip.animIn && inDur > 0) windows.push([clip.start, clip.start + inDur]);
           if (clip.animOut && outDur > 0) windows.push([clip.start + length - outDur, clip.start + length]);
+          // Piscar: a opacidade muda o clipe todo.
+          if (loopFades(clip.loop)) windows.splice(0, windows.length, [clip.start, clip.start + length]);
           const blend = fadeBlend(transform.opacity, clip.start, windows);
           planes = [blend.expr, blend.expr, blend.expr];
           if (blend.enable) enable.push(blend.enable);
@@ -236,7 +262,7 @@ export function buildRenderPlan(
   });
 
   // Legendas gravadas por cima de tudo (libass).
-  const ass = captionStyle ? buildAssCaptions(state.captions.filter((caption) => caption.start < total), captionStyle, { width, height }) : null;
+  const ass = captionStyle ? buildAssCaptions(state.captions.filter((caption) => caption.start < total), captionStyle, { width, height }, captionFont) : null;
   if (ass) {
     chains.push(`[${current}]ass=filename='{{ASS_FILE}}'{{FONTS_DIR}}[subs]`);
     current = "subs";
@@ -253,7 +279,7 @@ export function buildRenderPlan(
   }
 
   if (missing) warnings.push(`${missing} clipe(s) com mídia não vinculada ficaram de fora.`);
-  if (!overlays) warnings.push("Nenhuma imagem visível: o vídeo sairá preto.");
+  if (!overlays && !textLayers) warnings.push("Nenhuma imagem visível: o vídeo sairá preto.");
 
   const outputArgs = [
     "-map", "[vout]",
@@ -266,7 +292,7 @@ export function buildRenderPlan(
 
 /** Clipes sem caminho de arquivo (importados só no navegador) não podem ser exportados. */
 export const clipsWithoutFile = (clips: TimelineClip[], media: MediaItem[]) =>
-  clips.filter((clip) => { const item = media.find((entry) => entry.id === clip.mediaId); return !item || !item.path || item.missing; });
+  clips.filter((clip) => { if (clip.text) return false; const item = media.find((entry) => entry.id === clip.mediaId); return !item || !item.path || item.missing; });
 
 /** Fim do vídeo: o último clipe (legendas além do último clipe também contam). */
 export const renderDuration = (state: TimelineState) =>

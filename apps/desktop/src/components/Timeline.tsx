@@ -1,9 +1,10 @@
+import { textLabel } from "../lib/text";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { effectiveAnimations } from "../lib/animations";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import {
   AudioLines, ChevronDown, Copy, Eye, EyeOff, Film, Lock, LockOpen, Magnet, Maximize2, Plus, Redo2, Scissors,
-  SquareSplitHorizontal, Trash2, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut,
+  SquareSplitHorizontal, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 import type { Caption, ClipAudio, ClipGeometry, MediaItem, TimelineClip, Track, TrackKind } from "../types";
 import { formatSeconds, formatTimecode, parseSeconds, roundTime } from "../lib/time";
@@ -431,7 +432,7 @@ export default function Timeline(props: Props) {
     const geometry = geometryOf(clip);
     const width = Math.max(4, geometry.duration * pps);
     const narrow = width < NARROW_CLIP_PX;
-    const classes = ["timeline-clip", audio ? "audio-clip" : "video-clip", item?.kind === "image" ? "image-clip" : "",
+    const classes = ["timeline-clip", audio ? "audio-clip" : "video-clip", item?.kind === "image" ? "image-clip" : "", clip.text ? "text-clip" : "",
       selectedClipId === clip.id ? "selected" : "", narrow ? "narrow" : "", drag?.clipId === clip.id ? "dragging" : ""].join(" ");
     const handleWidth = Math.min(7, width / 3);
     const sound = item && item.kind !== "image";
@@ -439,7 +440,7 @@ export default function Timeline(props: Props) {
     const volume = clipVolume(clip);
     return <div key={clip.id} className={classes} style={{ left: geometry.start * pps, width }}
       onPointerDown={(event) => beginDrag(event, clip, "move")}
-      title={`${item?.name ?? "Mídia não vinculada"} · ${formatSeconds(geometry.duration)}s${sound && volume !== 1 ? ` · volume ${formatPercent(volume)}` : ""}`}>
+      title={`${clip.text ? `Texto: ${textLabel(clip.text)}` : item?.name ?? "Mídia não vinculada"} · ${formatSeconds(geometry.duration)}s${sound && volume !== 1 ? ` · volume ${formatPercent(volume)}` : ""}`}>
       {sound && item && <ClipWaveform item={item} inPoint={geometry.inPoint} sourceSpan={geometry.duration * clipSpeed(clip)} width={width} height={30} />}
       {fades.fadeIn > 0 && <div className="clip-fade in" style={{ width: fades.fadeIn * pps }} />}
       {fades.fadeOut > 0 && <div className="clip-fade out" style={{ width: fades.fadeOut * pps }} />}
@@ -451,8 +452,8 @@ export default function Timeline(props: Props) {
         </>;
       })()}
       {!locked && <div className="clip-handle start" style={{ width: handleWidth }} onPointerDown={(event) => beginDrag(event, clip, "trim-start")} />}
-      {!narrow && (audio ? <AudioLines size={13} /> : <Film size={13} />)}
-      {!narrow && <span>{item?.name ?? (audio ? "Áudio" : "Mídia não vinculada")}</span>}
+      {!narrow && (clip.text ? <Type size={13} /> : audio ? <AudioLines size={13} /> : <Film size={13} />)}
+      {!narrow && <span>{clip.text ? textLabel(clip.text) : item?.name ?? (audio ? "Áudio" : "Mídia não vinculada")}</span>}
       {!narrow && sound && volume !== 1 && <em className="clip-volume" title="Volume do clipe">{formatPercent(volume)}</em>}
       {!narrow && clipSpeed(clip) !== 1 && <em className="clip-speed" title="Velocidade do clipe">{Math.round(clipSpeed(clip) * 100)}%</em>}
       {!narrow && !locked && <button title="Remover clipe" onPointerDown={(event) => event.stopPropagation()}

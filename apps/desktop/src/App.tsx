@@ -4,8 +4,8 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import type { PointerEvent as ReactPointerEvent, CSSProperties } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { AudioLines, Clapperboard, Download, Home, FolderInput, FolderOpen, FolderPlus, Image as ImageIcon, Import, Layers3, Music2, Pause, Play, Plus, Save, Settings2, Sparkles, Video, WandSparkles, X, MonitorPlay, Layers, Crop, Palette, Shuffle, Captions, SlidersHorizontal } from "lucide-react";
-import type { Caption, CaptionStyle, ClipAudio, ClipMotion, ClipGeometry, ClipPlacement, MediaItem, MediaKind, TimelineClip, TimelineState, Track, TrackKind, ClipTransition, TransitionType, ClipColor, TrackDucking } from "./types";
+import { AudioLines, Clapperboard, Download, Home, FolderInput, FolderOpen, FolderPlus, Image as ImageIcon, Import, Layers3, Music2, Pause, Play, Plus, Save, Settings2, Sparkles, Video, WandSparkles, X, MonitorPlay, Layers, Crop, Palette, Shuffle, Captions, SlidersHorizontal, Type } from "lucide-react";
+import type { Caption, CaptionStyle, ClipAudio, ClipMotion, ClipGeometry, ClipPlacement, MediaItem, MediaKind, TimelineClip, TimelineState, Track, TrackKind, ClipTransition, TransitionType, ClipColor, TrackDucking, ClipText } from "./types";
 import { DEFAULT_CAPTION_STYLE } from "./types";
 import { formatSeconds, formatTimecode, roundTime } from "./lib/time";
 import { appSettings } from "./lib/settings";
@@ -16,7 +16,7 @@ import { formatCaptions, newCaptionAt, parseCaptions, shiftCaptions, sortCaption
 import CaptionsPanel, { CaptionOverlay } from "./components/CaptionsPanel";
 import EffectsPanel, { type ApplyAllOptions, type EffectsChange, type EffectsSection } from "./components/EffectsPanel";
 
-type PropsTab = "media" | EffectsSection | "audio" | "captions";
+type PropsTab = "media" | "text" | EffectsSection | "audio" | "captions";
 import { makeMotion, MOTION_PRESETS, presetForIndex } from "./lib/effects";
 import { validAnimation } from "./lib/animations";
 import { validCaptionStyle } from "./lib/captionWords";
@@ -33,6 +33,9 @@ import Splitter from "./components/Splitter";
 import { clampSide, clampTimeline, DEFAULT_DOCKS, loadDocks, loadLayout, moveDock, sameDocks, saveDocks, saveLayout, type Docks, type PanelId, type PanelLayout } from "./lib/layout";
 import UnsavedDialog from "./components/UnsavedDialog";
 import { isIdentity, validPlacement } from "./lib/placement";
+import { DEFAULT_TEXT_DURATION, makeText, templateClip, TEXT_MEDIA_ID, validText, type TextTemplate } from "./lib/text";
+import TextPanel from "./components/TextPanel";
+import { validLoop } from "./lib/loops";
 import { AUTOSAVE_DELAY_MS, newAutosaveId, readRecovery, withAutosaveMeta, type Recovery } from "./lib/autosave";
 import { validColor } from "./lib/color";
 import { validDucking } from "./lib/audio";
@@ -490,8 +493,8 @@ export default function App() {
     if (!clip) { setSelectedClipId(null); return; }
     setSelectedCaptionId(null);
     const item = mediaOf(clip.mediaId);
-    if (!item) return;
-    setSelectedId(item.id);
+    if (!item && !clip.text) return;
+    if (item) setSelectedId(item.id);
     setSelectedClipId(clip.id);
     setPreviewMode("program");
   }
@@ -766,6 +769,7 @@ export default function App() {
       if (change.placement !== undefined) { if (change.placement) next.placement = change.placement; else delete next.placement; }
       if (change.transition !== undefined) { if (change.transition) next.transition = change.transition; else delete next.transition; }
       if (change.color !== undefined) { if (change.color) next.color = change.color; else delete next.color; }
+      if (change.loop !== undefined) { if (change.loop) next.loop = change.loop; else delete next.loop; }
       for (const which of ["animIn", "animOut"] as const) {
         const value = change[which];
         if (value !== undefined) { if (value) next[which] = value; else delete next[which]; }
@@ -777,7 +781,50 @@ export default function App() {
       : change.animOut ? `anim-out:${clipId}:${change.animOut.type}`
       : change.placement ? `place-field:${clipId}`
       : change.transition ? `transition:${clipId}:${change.transition.type}`
-      : change.color ? `color:${clipId}` : undefined);
+      : change.color ? `color:${clipId}`
+      : change.loop ? `loop:${clipId}:${change.loop.type}` : undefined);
+  }
+
+  /** Conteúdo e aparência de um texto. Digitar / arrastar um controle vira um só passo de desfazer. */
+  function updateClipText(clipId: string, change: Partial<ClipText>, mergeKey?: string) {
+    editClips((current) => current.map((clip) => {
+      if (clip.id !== clipId || !clip.text || isLocked(clip.trackId)) return clip;
+      const text = validText({ ...clip.text, ...change });
+      return text && JSON.stringify(text) !== JSON.stringify(clip.text) ? { ...clip, text } : clip;
+    }), mergeKey);
+  }
+
+  /** Modelo no texto selecionado: troca aparência e animações, mantém o que está escrito. */
+  function applyTextTemplate(clipId: string, template: TextTemplate) {
+    editClips((current) => current.map((clip) => {
+      if (clip.id !== clipId || !clip.text || isLocked(clip.trackId)) return clip;
+      const ready = templateClip(template);
+      const next: TimelineClip = { ...clip, text: { ...ready.text, content: clip.text.content } };
+      for (const key of ["animIn", "animOut", "loop"] as const) { if (ready[key]) (next as any)[key] = ready[key]; else delete next[key]; }
+      return next;
+    }));
+    setNotice(`Modelo “${template.name}” aplicado. Ctrl+Z desfaz.`);
+  }
+
+  /** Texto novo no playhead, numa trilha de vídeo por cima do que aparece ali (cria uma se precisar). */
+  function addText(template: TextTemplate | null) {
+    const duration = DEFAULT_TEXT_DURATION;
+    const start = roundTime(playheadRef.current);
+    const clipId = crypto.randomUUID();
+    const ready = template ? templateClip(template) : { text: makeText() };
+    let created = false;
+    editTimeline((state) => {
+      let trackId = overlayTrack(state.tracks, state.clips, start, start + duration);
+      let tracks = state.tracks;
+      if (!trackId) { const track = newTrack("video"); tracks = [...tracks, track]; trackId = track.id; created = true; }
+      return { ...state, tracks, clips: [...state.clips, { id: clipId, mediaId: TEXT_MEDIA_ID, trackId, start, duration, inPoint: 0, ...ready }] };
+    });
+    setSelectedClipId(clipId);
+    setSelectedCaptionId(null);
+    setPlaying(false);
+    setPreviewMode("program");
+    setPropsTab("text");
+    setNotice(`Texto${template ? ` “${template.name}”` : ""} no playhead${created ? ", numa trilha nova" : ""}. Edite na aba Texto e arraste no preview.`);
   }
 
   /** Mesma cor (ou as originais) em todas as imagens e vídeos das trilhas destravadas. */
@@ -852,7 +899,10 @@ export default function App() {
 
   // Ao selecionar um clipe estando na aba "Mídia", abre os ajustes do clipe.
   useEffect(() => {
-    if (selectedClipId && propsTab === "media") setPropsTab("frame");
+    if (!selectedClipId) return;
+    const clip = timelineRef.current.clips.find((entry) => entry.id === selectedClipId);
+    if (clip?.text && (propsTab === "media" || propsTab === "frame")) setPropsTab("text");
+    else if (!clip?.text && propsTab === "media") setPropsTab("frame");
   }, [selectedClipId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Clique no preview: seleciona o clipe (e pausa, para editar com calma). */
@@ -1378,12 +1428,16 @@ export default function App() {
         const start = Number(clip?.start), duration = Number(clip?.duration), inPoint = Number(clip?.inPoint ?? 0);
         const speed = Number(clip?.speed ?? 1);
         const volume = Number(clip?.volume ?? 1), fadeIn = Number(clip?.fadeIn ?? 0), fadeOut = Number(clip?.fadeOut ?? 0);
+        // Texto: não aponta para mídia da biblioteca.
+        const text = validText(clip?.text);
         const item = typeof clip?.mediaId === "string" ? mediaById.get(clip.mediaId) : undefined;
-        if (!item || !Number.isFinite(start) || !Number.isFinite(duration) || duration <= 0) return [];
-        const kind = trackKindFor(item.kind);
+        if ((!item && !text) || !Number.isFinite(start) || !Number.isFinite(duration) || duration <= 0) return [];
+        const kind = text ? "video" : trackKindFor(item!.kind);
         const track = restoredTracks.find((entry) => entry.id === clip.trackId && entry.kind === kind)
           ?? restoredTracks.find((entry) => entry.kind === kind)!;
-        return [{ id: typeof clip.id === "string" ? clip.id : crypto.randomUUID(), mediaId: item.id, trackId: track.id,
+        return [{ id: typeof clip.id === "string" ? clip.id : crypto.randomUUID(), mediaId: text ? TEXT_MEDIA_ID : item!.id, trackId: track.id,
+          ...(text ? { text } : {}),
+          ...(validLoop(clip.loop) ? { loop: validLoop(clip.loop)! } : {}),
           start: Math.max(0, start), duration, inPoint: Number.isFinite(inPoint) ? Math.max(0, inPoint) : 0,
           ...(Number.isFinite(speed) && speed > 0 && speed !== 1 ? { speed } : {}),
           ...(Number.isFinite(volume) && volume >= 0 && volume < 1 ? { volume } : {}),
@@ -1596,6 +1650,7 @@ export default function App() {
   const clipTab = propsTab === "frame" || propsTab === "color" || propsTab === "animation" || propsTab === "transition";
   const PROPS_TABS: { id: PropsTab; label: string; full: string; icon: typeof Video; needsClip?: boolean }[] = [
     { id: "media", label: "Mídia", full: "Arquivo selecionado na biblioteca", icon: ImageIcon },
+    { id: "text", label: "Texto", full: "Textos, títulos, fontes e modelos prontos", icon: Type },
     { id: "frame", label: "Quadro", full: "Enquadramento, posição e movimento do clipe", icon: Crop, needsClip: true },
     { id: "color", label: "Cor", full: "Correção de cor do clipe", icon: Palette, needsClip: true },
     { id: "animation", label: "Animar", full: "Animação de entrada e saída do clipe", icon: Sparkles, needsClip: true },
@@ -1636,6 +1691,8 @@ export default function App() {
         onApplyColorAll={applyColorToAll} />
         : <div className="properties-empty"><Clapperboard size={25} /><strong>Nenhum clipe selecionado</strong>
           <span>Clique num clipe de imagem ou vídeo na timeline (ou no preview) para ajustar {propsTab === "frame" ? "o enquadramento" : propsTab === "color" ? "a cor" : propsTab === "animation" ? "a animação" : "a transição"}.</span></div>)}
+      {propsTab === "text" && <TextPanel clip={selectedClip?.text ? selectedClip : null} locked={selectedClip ? isLocked(selectedClip.trackId) : false}
+        onAdd={addText} onChange={updateClipText} onApplyTemplate={applyTextTemplate} onOpenAnimation={() => setPropsTab("animation")} />}
       {propsTab === "audio" && <MixerPanel tracks={tracks} onSetVolume={setTrackVolume} onToggle={toggleTrack} onSetDucking={setTrackDucking} />}
       {propsTab === "captions" && <CaptionsPanel captions={captions} style={captionStyle} onImport={importCaptions} onExport={exportCaptions} onShift={shiftAllCaptions}
         onClear={clearCaptions} onStyleChange={(change) => setCaptionStyle((style) => ({ ...style, ...change }))} />}

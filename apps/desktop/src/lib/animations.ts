@@ -1,4 +1,5 @@
 import type { AnimationType, ClipAnimation, TimelineClip } from "../types";
+import { loopState } from "./loops";
 
 /** Animações de entrada e saída (somam-se ao Ken Burns). O tipo diz a direção do movimento. */
 export const ANIMATION_TYPES: { id: AnimationType; in: string; out: string }[] = [
@@ -78,12 +79,13 @@ const combine = (a: AnimationState, b: AnimationState): AnimationState =>
 const round4 = (value: number) => Math.round(value * 10000) / 10000;
 
 /** Estado das animações do clipe no instante `time` da timeline. */
-export function clipAnimationAt(clip: Pick<TimelineClip, "start" | "duration" | "animIn" | "animOut">, time: number): AnimationState {
-  if (!clip.animIn && !clip.animOut) return REST;
+export function clipAnimationAt(clip: Pick<TimelineClip, "start" | "duration" | "animIn" | "animOut" | "loop">, time: number): AnimationState {
+  if (!clip.animIn && !clip.animOut && !clip.loop) return REST;
   const { inDur, outDur } = effectiveAnimations(clip);
   const offset = time - clip.start;
   const remaining = clip.start + clip.duration - time;
-  let state = REST;
+  // Efeito contínuo por dentro da entrada/saída.
+  let state = clip.loop ? loopState(clip.loop, offset) : REST;
   if (clip.animIn && inDur > 0 && offset < inDur) state = combine(state, entryState(clip.animIn.type, offset / inDur));
   if (clip.animOut && outDur > 0 && remaining < outDur) state = combine(state, exitState(clip.animOut.type, 1 - remaining / outDur));
   return { opacity: round4(state.opacity), scale: round4(state.scale), x: round4(state.x), y: round4(state.y) };

@@ -1,9 +1,10 @@
 import { Captions, Download, FileUp, Trash2 } from "lucide-react";
 import type { Caption, CaptionAnimation, CaptionHighlight, CaptionStyle } from "../types";
-import { Fragment, useRef } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import { CAPTION_PRESETS, captionAppearance, captionBlocksAt, captionBoxWidth, captionPlacement, HIGHLIGHT_SWATCHES, matchingPreset } from "../lib/captionWords";
 import type { CaptionFormat } from "../lib/captions";
+import { BUNDLED_FONTS, captionWeight, cssFontFamily, loadSystemFonts, SEGOE, STATIC_FONT_FILES } from "../lib/fonts";
 
 /** Texto da legenda sobre o preview, no instante do playhead (legenda inteira ou palavra por palavra). */
 export function CaptionOverlay({ captions, playhead, style, selectedId, onSelect, onMove, onMoveEnd }: {
@@ -57,10 +58,13 @@ export function CaptionOverlay({ captions, playhead, style, selectedId, onSelect
   }
 
   // Cada bloco no seu lugar: a posição própria da legenda ou a do estilo.
+  // Fonte escolhida (Segoe UI = a padrão do CSS, com a classe "black" para o extra forte).
+  const fontVars: CSSProperties = !style.font || style.font === SEGOE ? {}
+    : { fontFamily: cssFontFamily(style.font), fontWeight: STATIC_FONT_FILES[style.font] ? captionWeight(style.font, style.weight) : style.weight === "black" ? 900 : 700 };
   return <>{blocks.map((block) => {
     const place = captionPlacement(byId.get(block.captionId), style);
     const custom = place.position === "custom";
-    const vars = { fontSize: `${style.size}cqh`, "--caption-color": style.textColor, "--caption-highlight": style.highlightColor,
+    const vars = { fontSize: `${style.size}cqh`, ...fontVars, "--caption-color": style.textColor, "--caption-highlight": style.highlightColor,
       ...(custom ? { "--caption-x": `${place.x * 100}%`, "--caption-y": `${place.y * 100}%`, "--caption-w": `${captionBoxWidth(place.x) * 100}%` } : {}) } as CSSProperties;
     const appear = captionAppearance(style.animation, block.appear);
     return <div key={block.key} className={`caption-overlay pos-${place.position} ${look}`} style={vars} aria-live="polite">
@@ -94,6 +98,8 @@ type Props = {
 /** Cartão de legendas no painel de propriedades. */
 export default function CaptionsPanel({ captions, style, onImport, onExport, onShift, onClear, onStyleChange }: Props) {
   const has = captions.length > 0;
+  const [systemFonts, setSystemFonts] = useState<string[]>([]);
+  useEffect(() => { if (has) void loadSystemFonts().then(setSystemFonts); }, [has]);
   return <div className="tools-card captions-card">
     <div className="tools-title"><Captions size={15} /> Legendas <small>{has ? `${captions.length} no projeto` : "nenhuma"}</small></div>
     <div className="captions-actions">
@@ -113,6 +119,20 @@ export default function CaptionsPanel({ captions, style, onImport, onExport, onS
       <label className="caption-setting"><span>Tamanho</span>
         <input type="range" min={2} max={12} step={0.5} value={style.size} onChange={(event) => onStyleChange({ size: Number(event.target.value) })} />
         <b>{String(style.size).replace(".", ",")}</b></label>
+      <label className="caption-setting"><span>Fonte</span>
+        <select value={style.font} style={{ fontFamily: cssFontFamily(style.font) }} aria-label="Fonte das legendas"
+          title="Fontes do editor de peso fixo e as instaladas no computador (as de peso variável não saem iguais no vídeo)"
+          onChange={(event) => onStyleChange({ font: event.target.value })}>
+          <option value={SEGOE}>Segoe UI (padrão)</option>
+          <optgroup label="Do editor">
+            {BUNDLED_FONTS.filter((font) => STATIC_FONT_FILES[font.family]).map((font) =>
+              <option key={font.family} value={font.family} style={{ fontFamily: cssFontFamily(font.family) }}>{font.family}</option>)}
+          </optgroup>
+          {systemFonts.length > 0 && <optgroup label="Instaladas no computador">
+            {systemFonts.filter((family) => family !== SEGOE).map((family) => <option key={family} value={family} style={{ fontFamily: cssFontFamily(family) }}>{family}</option>)}
+          </optgroup>}
+          {style.font !== SEGOE && !STATIC_FONT_FILES[style.font] && !systemFonts.includes(style.font) && <option value={style.font}>{style.font} (não encontrada)</option>}
+        </select></label>
       <label className="caption-setting"><span>Posição</span>
         <select value={style.position} onChange={(event) => onStyleChange({ position: event.target.value as CaptionStyle["position"] })}>
           <option value="bottom">Embaixo</option><option value="middle">No meio</option><option value="top">Em cima</option>

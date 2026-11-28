@@ -1,4 +1,5 @@
 import type { Caption, CaptionStyle } from "../types";
+import { SEGOE, STATIC_FONT_FILES } from "./fonts";
 import { CAPTION_ANIMATION_TIME, captionAppearance, captionBoxWidth, captionPlacement, captionWords, wordGroups, type CaptionWord } from "./captionWords";
 
 /**
@@ -45,13 +46,21 @@ function baseAlpha(layer: Layer, active: boolean): Base {
 }
 const faded = (base: number, opacity: number) => 255 - (255 - base) * opacity;
 
-export function buildAssCaptions(captions: Caption[], style: CaptionStyle, { width, height }: Geometry): string | null {
+/**
+ * Fonte das legendas na exportação. `scale`: altura da linha do Windows / "em" da fonte (o libass usa
+ * a altura da linha como tamanho). Fontes do editor vão sozinhas numa pasta (já no peso certo: sem negrito
+ * artificial); as instaladas usam o negrito delas.
+ */
+export type CaptionFontInfo = { scale: number };
+
+export function buildAssCaptions(captions: Caption[], style: CaptionStyle, { width, height }: Geometry, fontInfo: CaptionFontInfo | null = null): string | null {
   if (!captions.length) return null;
   const fontPx = (style.size / 100) * height;
-  const fontSize = Math.round(fontPx * ASS_FONT_SCALE);
   const black = style.weight === "black";
-  const font = black ? CAPTION_FONT_BLACK : CAPTION_FONT;
-  const bold = black ? 0 : -1;
+  const segoe = !style.font || style.font === SEGOE;
+  const fontSize = Math.round(fontPx * (segoe ? ASS_FONT_SCALE : fontInfo?.scale ?? ASS_FONT_SCALE));
+  const font = segoe ? (black ? CAPTION_FONT_BLACK : CAPTION_FONT) : style.font.replace(/,/g, " ");
+  const bold = segoe ? (black ? 0 : -1) : STATIC_FONT_FILES[style.font] ? 0 : -1;
   const align = style.position === "top" ? 8 : style.position === "middle" || style.position === "custom" ? 5 : 2;
   const marginV = style.position === "top" ? Math.round(height * 0.08) : style.position === "middle" || style.position === "custom" ? 0 : Math.round(height * 0.1);
   const marginH = Math.round(width * 0.06);

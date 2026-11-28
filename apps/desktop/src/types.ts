@@ -66,6 +66,54 @@ export type TimelineClip = {
   transition?: ClipTransition;
   /** Correção de cor. Ausente = cores originais. */
   color?: ClipColor;
+  /** Efeito contínuo (repete enquanto o clipe está na tela). Ausente = nenhum. */
+  loop?: ClipLoop;
+  /** Clipe de texto (título, chamada…): desenhado pelo editor, sem arquivo de mídia (mediaId vazio). */
+  text?: ClipText;
+};
+
+export type LoopType = "pulse" | "float" | "shake" | "blink" | "heartbeat";
+/** Efeito contínuo: `speed` multiplica o ritmo (1 = normal), `strength` a amplitude (1 = normal). */
+export type ClipLoop = { type: LoopType; speed: number; strength: number };
+
+export type TextAlign = "left" | "center" | "right";
+export type TextBackground = "none" | "box" | "pill" | "bar";
+
+/** Aparência de um texto. Tamanhos em fração da altura do quadro / da letra. */
+export type TextStyle = {
+  font: string;
+  /** Altura da letra em % da altura do vídeo. */
+  size: number;
+  /** Peso da fonte (100–900). */
+  weight: number;
+  italic: boolean;
+  uppercase: boolean;
+  color: string;
+  /** Segunda cor: degradê de cima (color) para baixo (gradient). Vazio = cor única. */
+  gradient: string;
+  align: TextAlign;
+  /** Espaço entre letras, em fração da letra. */
+  letterSpacing: number;
+  /** Altura da linha (1,2 = 120% da letra). */
+  lineHeight: number;
+  /** Contorno, em fração da letra (0 = sem). */
+  outline: number;
+  outlineColor: string;
+  /** Sombra / brilho: desfoque em fração da letra (0 = sem) e deslocamento (0 = brilho em volta). */
+  shadow: number;
+  shadowOffset: number;
+  shadowColor: string;
+  background: TextBackground;
+  backgroundColor: string;
+  /** Opacidade do fundo (0–1). */
+  backgroundOpacity: number;
+};
+
+export type ClipText = {
+  content: string;
+  style: TextStyle;
+  /** Máquina de escrever: as letras aparecem uma a uma em N segundos (0 = desligado). */
+  typewriter: number;
 };
 
 /** Ajustes de cor: 0 = sem mudança (frações, ex.: contraste 0,2 = +20%). */
@@ -134,6 +182,8 @@ export type CaptionStyle = {
   outline: boolean;
   uppercase: boolean;
   weight: "bold" | "black";
+  /** Fonte (Segoe UI = a padrão; as do editor com peso fixo, ou uma instalada no computador). */
+  font: string;
   /** Como o bloco de texto aparece. */
   animation: CaptionAnimation;
 };
@@ -145,7 +195,7 @@ export type CaptionAnimation = "none" | "pop" | "fade" | "rise";
 export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
   visible: true, size: 5, position: "bottom", background: false,
   mode: "full", wordsPerGroup: 3, highlight: "none", highlightColor: "#facc15", textColor: "#ffffff",
-  outline: true, uppercase: false, weight: "bold", animation: "none",
+  outline: true, uppercase: false, weight: "bold", font: "Segoe UI", animation: "none",
 };
 
 /** Tudo o que o desfazer/refazer guarda. */
