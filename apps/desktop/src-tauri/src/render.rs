@@ -284,6 +284,26 @@ pub fn media_thumbnail(ffmpeg: Option<String>, path: String, seconds: f64) -> Re
     Ok(format!("data:image/jpeg;base64,{}", base64(&output.stdout)))
 }
 
+/// Um quadro da mídia em PNG (cores exatas, até 480 px), para escolher a cor do chroma key.
+#[tauri::command]
+pub async fn media_frame(ffmpeg: Option<String>, path: String, seconds: f64) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !Path::new(&path).is_file() { return Err("Mídia não encontrada.".to_string()); }
+        let program = program_or_default(ffmpeg);
+        let mut cmd = command(&program);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
+        if seconds > 0.0 { cmd.args(["-ss", &format!("{seconds:.3}")]); }
+        let output = cmd
+            .args(["-i", &path, "-frames:v", "1", "-vf", "scale=480:480:force_original_aspect_ratio=decrease",
+                "-c:v", "png", "-f", "image2pipe", "-"])
+            .stderr(Stdio::null())
+            .output()
+            .map_err(|_| "ffmpeg não encontrado.".to_string())?;
+        if !output.status.success() || output.stdout.len() < 60 { return Err("Não foi possível ler um quadro da mídia.".into()); }
+        Ok(format!("data:image/png;base64,{}", base64(&output.stdout)))
+    }).await.map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

@@ -8,6 +8,7 @@ import { buildAssCaptions, type CaptionFontInfo } from "./assCaptions";
 import { isIdentity, placementFilters } from "./placement";
 import { colorFilters, isNeutralColor } from "./color";
 import { loopFades } from "./loops";
+import { chromaFilters } from "./chroma";
 
 /** Qualidade da exportação (CRF do x264: menor = melhor e maior). */
 export const QUALITY_PRESETS = [
@@ -183,6 +184,8 @@ export function buildRenderPlan(
       const hold = extension > 0 && item.kind !== "image" ? `,tpad=stop_mode=clone:stop_duration=${num(extension)},trim=duration=${num(visible)}` : "";
       // Correção de cor antes do enquadramento (em RGBA, mantém a transparência).
       const color = isNeutralColor(clip.color) ? "" : `,${colorFilters(clip.color!).join(",")}`;
+      // Chroma key antes da cor (some a cor do fundo original, como no preview).
+      const keyed = clip.chroma && !source.text ? `,${chromaFilters(clip.chroma).join(",")}` : "";
       // Pixelar (transição): na entrada deste clipe e/ou na saída para o próximo.
       const incomingTransition = effectiveTransition(clip, state.clips)?.transition;
       const outgoingTr = extension > 0 ? outgoingTransition(clip, state.clips) : null;
@@ -190,7 +193,7 @@ export function buildRenderPlan(
       if (incomingTransition?.type === "pixelate") pixelTerms.push(pixelBlockExprs(`clip(t/${num(incomingTransition.duration)},0,1)`).in);
       if (outgoingTr?.type === "pixelate") pixelTerms.push(pixelBlockExprs(`clip((t-${num(length)})/${num(outgoingTr.duration)},0,1)`).out);
       const pixelate = pixelTerms.length ? `,${pixelateFilters(pixelTerms.join("+"), width, height).join(",")}` : "";
-      const prepared = `[${index}:v]${timing},fps=${fps}${hold}${color},${fitFilter(clip, width, height)}${pixelate},setsar=1`;
+      const prepared = `[${index}:v]${timing},fps=${fps}${hold}${keyed}${color},${fitFilter(clip, width, height)}${pixelate},setsar=1`;
       // Posição/tamanho/rotação (edição no preview): por último, por fora do movimento.
       const placed = isIdentity(clip.placement) ? { filters: [], x: "0", y: "0" } : placementFilters(clip.placement!, width, height);
       if (!placed) return; // ficou toda fora do quadro

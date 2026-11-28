@@ -166,6 +166,20 @@ fn write_text_file(path: String, contents: String) -> Result<(), String> {
     fs::write(&path, contents).map_err(|error| format!("Não foi possível gravar o arquivo: {error}"))
 }
 
+/// Bytes de um arquivo de mídia (chroma key no preview: a mídia precisa vir da memória para o
+/// canvas poder ler os pixels). Só arquivos de mídia, até 1 GB.
+#[tauri::command]
+async fn read_media_file(path: String) -> Result<tauri::ipc::Response, String> {
+    let file = Path::new(&path);
+    let ext = file.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
+    if !MEDIA_EXTENSIONS.contains(&ext.as_str()) { return Err("Não é um arquivo de mídia.".into()); }
+    let size = fs::metadata(file).map_err(|e| format!("Mídia não encontrada: {e}"))?.len();
+    if size > 1024 * 1024 * 1024 { return Err("Arquivo grande demais para o preview com chroma key (mais de 1 GB).".into()); }
+    let bytes = tauri::async_runtime::spawn_blocking(move || fs::read(path)).await.map_err(|e| e.to_string())?
+        .map_err(|e| format!("Não foi possível ler a mídia: {e}"))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 const MEDIA_EXTENSIONS: &[&str] = &[
     "mp4", "mov", "mkv", "webm", "avi", "m4v",
     "jpg", "jpeg", "png", "webp", "gif", "bmp",
@@ -198,8 +212,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(render::RenderState::default())
         .invoke_handler(tauri::generate_handler![
-            app_version, save_project_file, read_project_file, media_file_info, list_media_files, read_text_file, write_text_file, paths_exist, autosave_write, autosave_list, autosave_remove, save_recording,
-            render::ffmpeg_info, render::probe_media, render::start_render, render::cancel_render, render::media_thumbnail,
+            app_version, save_project_file, read_project_file, media_file_info, list_media_files, read_text_file, write_text_file, paths_exist, autosave_write, autosave_list, autosave_remove, save_recording, read_media_file,
+            render::ffmpeg_info, render::probe_media, render::start_render, render::cancel_render, render::media_thumbnail, render::media_frame,
             fonts::list_system_fonts, fonts::clear_render_files, fonts::write_render_file, fonts::caption_font
         ])
         .run(tauri::generate_context!())

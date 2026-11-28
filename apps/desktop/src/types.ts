@@ -68,9 +68,14 @@ export type TimelineClip = {
   color?: ClipColor;
   /** Efeito contínuo (repete enquanto o clipe está na tela). Ausente = nenhum. */
   loop?: ClipLoop;
+  /** Chroma key: some a cor do fundo (verde/azul). Ausente = desligado. */
+  chroma?: ClipChroma;
   /** Clipe de texto (título, chamada…): desenhado pelo editor, sem arquivo de mídia (mediaId vazio). */
   text?: ClipText;
 };
+
+/** Chroma key: cor-chave, alcance (0–1), suavidade da borda (0–1) e quanto tirar do reflexo (0–1). */
+export type ClipChroma = { color: string; similarity: number; blend: number; spill: number };
 
 export type LoopType = "pulse" | "float" | "shake" | "blink" | "heartbeat";
 /** Efeito contínuo: `speed` multiplica o ritmo (1 = normal), `strength` a amplitude (1 = normal). */

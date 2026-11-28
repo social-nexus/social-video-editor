@@ -4,13 +4,17 @@ import { appSettings } from "../lib/settings";
 import { makeTransition, MAX_TRANSITION_DURATION, MIN_TRANSITION_DURATION, TRANSITION_TYPES } from "../lib/transitions";
 import { Clapperboard, Move, Palette, Shuffle, Sparkles } from "lucide-react";
 import { cleanColor, COLOR_FIELDS, COLOR_PRESETS, isNeutralColor, matchingColorPreset, NEUTRAL_COLOR } from "../lib/color";
-import type { ClipLoop, LoopType } from "../types";
+import type { ClipChroma, ClipLoop, LoopType } from "../types";
+import { CHROMA_SWATCHES, cleanChroma, DEFAULT_CHROMA } from "../lib/chroma";
+import { detectFromPixels, framePixels, mediaFrame, pickColor } from "../lib/chromaSource";
+import type { MediaItem } from "../types";
+import type { MouseEvent as ReactMouseEvent } from "react";
 import { LOOP_TYPES, makeLoop } from "../lib/loops";
 import type { AnimationType, ClipAnimation, ClipColor, ClipFit, ClipMotion, MotionPreset, TimelineClip, ClipPlacement, ClipTransition, TransitionType } from "../types";
 import { ANIMATION_TYPES, DEFAULT_ANIMATION_DURATION, effectiveAnimations, makeAnimation, MAX_ANIMATION_DURATION, MIN_ANIMATION_DURATION } from "../lib/animations";
 import { DEFAULT_FIT, DEFAULT_INTENSITY, makeMotion, MOTION_PRESETS } from "../lib/effects";
 
-export type EffectsChange = { loop?: ClipLoop | null; motion?: ClipMotion | null; fit?: ClipFit; animIn?: ClipAnimation | null; animOut?: ClipAnimation | null; placement?: ClipPlacement | null; transition?: ClipTransition | null; color?: ClipColor | null };
+export type EffectsChange = { chroma?: ClipChroma | null; loop?: ClipLoop | null; motion?: ClipMotion | null; fit?: ClipFit; animIn?: ClipAnimation | null; animOut?: ClipAnimation | null; placement?: ClipPlacement | null; transition?: ClipTransition | null; color?: ClipColor | null };
 export type ApplyAllOptions = { choice: MotionPreset | "alternate"; intensity: number; smooth: boolean; fit: ClipFit | null };
 /** Qual parte do clipe o painel mostra (cada uma é uma mini-aba em Propriedades). */
 export type EffectsSection = "frame" | "color" | "animation" | "transition";
@@ -33,6 +37,9 @@ type Props = {
   /** Quantos clipes de imagem/vídeo há nas trilhas destravadas. */
   visualClipCount: number;
   onApplyColorAll: (color: ClipColor | null) => void;
+  /** Mídia do clipe (para achar a cor do fundo do chroma key). */
+  media: MediaItem | null;
+  onNotice: (message: string) => void;
 };
 
 const percent = (value: number) => `${Math.round(value * 100)}%`;
@@ -107,6 +114,10 @@ export default function EffectsPanel(props: Props) {
     <div className="tools-title"><Palette size={15} /> Cor</div>
     <fieldset disabled={locked} className="effects-fields">
       <ColorFields {...props} />
+    </fieldset>
+    <div className="tools-title chroma-title">Fundo verde</div>
+    <fieldset disabled={locked} className="effects-fields">
+      <ChromaFields {...props} />
     </fieldset>
   </div>;
 
@@ -230,6 +241,85 @@ function TransitionField({ clip, hasPrevious, cutCount, onChange, onApplyTransit
 }
 
 /** Correção de cor: filtros prontos e ajustes finos (o mesmo resultado no preview e na exportação). */
+/** Chroma key: some a cor do fundo (verde/azul) e mostra as trilhas de baixo. */
+/** Chroma key: some a cor do fundo (verde/azul) e mostra as trilhas de baixo. */
+function ChromaFields({ clip, onChange, media, onNotice }: Props) {
+  const [busy, setBusy] = useState(false);
+  /** Quadro da mídia para escolher a cor com um clique (conta-gotas). */
+  const [frame, setFrame] = useState<{ url: string; pixels: ImageData } | null>(null);
+  const chroma = clip.chroma;
+  const set = (change: Partial<ClipChroma>) => onChange(clip.id, { chroma: cleanChroma({ ...(chroma ?? DEFAULT_CHROMA), ...change }) });
+
+  async function loadFrame() {
+    if (!media) return null;
+    const url = await mediaFrame(media, clip.inPoint + 0.1);
+    const next = { url, pixels: await framePixels(url) };
+    setFrame(next);
+    return next;
+  }
+  async function detect() {
+    setBusy(true);
+    try {
+      const current = frame ?? await loadFrame();
+      const found = current ? detectFromPixels(current.pixels) : null;
+      if (found) { set({ color: found }); onNotice(`Cor do fundo encontrada: ${found}.`); }
+      else onNotice("Não achei um fundo verde ou azul nas bordas da imagem. Use o conta-gotas e clique no fundo.");
+    } catch (error) { onNotice(`Não foi possível ler um quadro da mídia: ${error}`); }
+    setBusy(false);
+  }
+  async function openPicker() {
+    setBusy(true);
+    try { await loadFrame(); } catch (error) { onNotice(`Não foi possível ler um quadro da mídia: ${error}`); }
+    setBusy(false);
+  }
+  function pick(event: ReactMouseEvent<HTMLImageElement>) {
+    if (!frame) return;
+    const box = event.currentTarget.getBoundingClientRect();
+    const x = (event.clientX - box.left) / box.width * frame.pixels.width;
+    const y = (event.clientY - box.top) / box.height * frame.pixels.height;
+    const color = pickColor(frame.pixels, x, y);
+    set({ color });
+    onNotice(`Cor escolhida: ${color}.`);
+  }
+
+  return <>
+    <label className="caption-setting check" title="Some a cor do fundo (tela verde ou azul) e mostra o que está nas trilhas de baixo">
+      <input type="checkbox" checked={Boolean(chroma)} disabled={!media}
+        onChange={(event) => onChange(clip.id, { chroma: event.target.checked ? DEFAULT_CHROMA : null })} /> Remover fundo verde/azul (chroma key)</label>
+    {chroma && <>
+      <div className="caption-setting"><span>Cor</span>
+        <div className="swatches">
+          {CHROMA_SWATCHES.map((swatch) => <button key={swatch.color} type="button" title={swatch.label}
+            className={`swatch ${chroma.color === swatch.color ? "active" : ""}`} style={{ background: swatch.color }} onClick={() => set({ color: swatch.color })} />)}
+          <span className="swatch chroma-current" title={`Cor atual: ${chroma.color}`} style={{ background: chroma.color }} />
+        </div>
+      </div>
+      <div className="chroma-buttons">
+        <button className="button secondary compact" disabled={busy || !media} onClick={() => void detect()}
+          title="Olha as bordas do quadro e pega a cor do fundo">{busy ? "Lendo…" : "Detectar"}</button>
+        <button className={`button secondary compact ${frame ? "on" : ""}`} disabled={busy || !media} onClick={() => frame ? setFrame(null) : void openPicker()}
+          title="Mostra um quadro do clipe: clique no fundo para pegar a cor">{frame ? "Fechar conta-gotas" : "Conta-gotas"}</button>
+      </div>
+      {frame && <div className="chroma-picker">
+        <img src={frame.url} alt="Quadro do clipe: clique no fundo para escolher a cor" onClick={pick} draggable={false} />
+        <small>Clique no fundo verde/azul para pegar a cor.</small>
+      </div>}
+      <label className="caption-setting"><span>Alcance</span>
+        <input type="range" min={0.01} max={0.8} step={0.005} value={chroma.similarity} aria-label="Alcance do chroma key"
+          title="Quanto de cores parecidas com o fundo também some" onChange={(event) => set({ similarity: Number(event.target.value) })} />
+        <b>{Math.round(chroma.similarity * 100)}</b></label>
+      <label className="caption-setting"><span>Suavidade</span>
+        <input type="range" min={0} max={0.5} step={0.005} value={chroma.blend} aria-label="Suavidade da borda"
+          title="Borda suave (fios de cabelo) em vez de corte seco" onChange={(event) => set({ blend: Number(event.target.value) })} />
+        <b>{Math.round(chroma.blend * 100)}</b></label>
+      <label className="caption-setting"><span>Reflexo</span>
+        <input type="range" min={0} max={1} step={0.01} value={chroma.spill} aria-label="Tirar o reflexo verde/azul"
+          title="Tira o tom verde/azul que o fundo deixa na pessoa e nas bordas" onChange={(event) => set({ spill: Number(event.target.value) })} />
+        <b>{Math.round(chroma.spill * 100)}</b></label>
+    </>}
+  </>;
+}
+
 function ColorFields({ clip, onChange, visualClipCount, onApplyColorAll }: Props) {
   const color = clip.color ?? NEUTRAL_COLOR;
   const preset = matchingColorPreset(clip.color);

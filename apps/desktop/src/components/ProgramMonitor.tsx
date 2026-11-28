@@ -13,7 +13,9 @@ import { contrastFactor, isNeutralColor, svgMatrixValues } from "../lib/color";
 import { bakedScale, drawText, textBoxFraction } from "../lib/textRender";
 import { ensureFont } from "../lib/fonts";
 import { typedChars } from "../lib/text";
-import type { ClipText } from "../types";
+import type { ClipChroma, ClipText } from "../types";
+import { applyChroma } from "../lib/chroma";
+import { readableUrl } from "../lib/chromaSource";
 import { cleanPlacement, contentSize, hitsPlaced, placedCorners, placementOf, placementTransform, snapRotation, snapValue } from "../lib/placement";
 
 /** Tolerância de dessincronia antes de reposicionar a mídia (segundos). */
@@ -32,10 +34,14 @@ type SyncedMediaProps = {
   visible: boolean;
   style?: CSSProperties;
   onAspect?: (aspect: number) => void;
+  /** O elemento de vídeo (para o chroma key desenhar a partir dele). */
+  onElement?: (element: HTMLVideoElement | null) => void;
+  /** Chroma key: abre com CORS para o canvas poder ler os pixels (arquivo do disco é outra origem). */
+  crossOrigin?: "anonymous";
 };
 
 /** Um <video>/<audio> que segue o playhead da timeline (respeitando o ponto de entrada do clipe). */
-function SyncedMedia({ kind, url, clip, playhead, playing, muted, volume, visible, style, onAspect }: SyncedMediaProps) {
+function SyncedMedia({ kind, url, clip, playhead, playing, muted, volume, visible, style, onAspect, onElement, crossOrigin }: SyncedMediaProps) {
   const ref = useRef<HTMLVideoElement & HTMLAudioElement>(null);
   const speed = clipSpeed(clip);
   const expected = Math.max(0, clip.inPoint + (playhead - clip.start) * speed);
@@ -61,11 +67,63 @@ function SyncedMedia({ kind, url, clip, playhead, playing, muted, volume, visibl
   });
 
   useEffect(() => () => ref.current?.pause(), []);
+  useEffect(() => { onElement?.(ref.current); return () => onElement?.(null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return kind === "video"
-    ? <video ref={ref} className={visible ? "preview-media" : "hidden-media"} style={style} src={url} preload="auto" playsInline
+    ? <video ref={ref} className={visible ? "preview-media" : "hidden-media"} style={style} src={url} preload="auto" playsInline crossOrigin={crossOrigin}
         onLoadedMetadata={(event) => { const v = event.currentTarget; if (v.videoWidth && v.videoHeight) onAspect?.(v.videoWidth / v.videoHeight); }} />
     : <audio ref={ref} src={url} preload="auto" />;
+}
+
+/**
+ * Chroma key no preview: desenha a imagem/o quadro do vídeo num canvas (tamanho natural, até 720 px)
+ * e aplica a mesma conta do ffmpeg (colorkey + despill). O CSS (encaixar/preencher, movimento, cor) continua igual.
+ */
+function ChromaCanvas({ source: given, url, chroma, style }: { source: HTMLVideoElement | null; url?: string; chroma: ClipChroma; style: CSSProperties }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  // Imagem: carrega a sua própria cópia (o vídeo vem do elemento que já toca).
+  const [image, setImage] = useState<HTMLImageElement | null>(null);
+  useEffect(() => {
+    if (!url) { setImage(null); return; }
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => setImage(img);
+    img.src = url;
+    return () => { img.onload = null; };
+  }, [url]);
+  const source: HTMLVideoElement | HTMLImageElement | null = url ? image : given;
+  useEffect(() => {
+    if (!source) return;
+    let frame = 0;
+    let last = "";
+    const draw = () => {
+      frame = requestAnimationFrame(draw);
+      const canvas = ref.current;
+      const video = source instanceof HTMLVideoElement ? source : null;
+      const w = video ? video.videoWidth : (source as HTMLImageElement).naturalWidth;
+      const h = video ? video.videoHeight : (source as HTMLImageElement).naturalHeight;
+      if (!canvas || !w || !h || (video && video.readyState < 2)) return;
+      const key = `${video ? video.currentTime : "img"}:${w}x${h}`;
+      if (key === last) return;
+      last = key;
+      const scale = Math.min(1, 720 / Math.max(w, h));
+      const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+      if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return;
+      ctx.clearRect(0, 0, cw, ch);
+      ctx.drawImage(source, 0, 0, cw, ch);
+      // Mídia sem permissão de leitura (canvas "contaminado"): mostra sem o chroma, em vez de travar.
+      try {
+        const pixels = ctx.getImageData(0, 0, cw, ch);
+        applyChroma(pixels.data, chroma);
+        ctx.putImageData(pixels, 0, 0);
+      } catch { /* fica a imagem original */ }
+    };
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, [source, chroma]);
+  return <canvas ref={ref} className="preview-media" style={style} />;
 }
 
 /** Texto desenhado num canvas do tamanho do quadro (mesmo desenho da exportação). */
@@ -128,6 +186,17 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
   const mediaById = useMemo(() => new Map(media.map((item) => [item.id, item])), [media]);
   const trackById = useMemo(() => new Map(tracks.map((track) => [track.id, track])), [tracks]);
   const [aspects, setAspects] = useState<Map<string, number>>(new Map());
+  /** Elementos de origem dos clipes com chroma key (o canvas desenha a partir deles). */
+  /** Cópias legíveis (na memória) das mídias com chroma key, por id da mídia. */
+  const [readable, setReadable] = useState<Map<string, string>>(new Map());
+  const [sources, setSources] = useState<Map<string, HTMLVideoElement>>(new Map());
+  const setSource = (clipId: string, element: HTMLVideoElement | null) =>
+    setSources((current) => {
+      if ((current.get(clipId) ?? null) === element) return current;
+      const next = new Map(current);
+      if (element) next.set(clipId, element); else next.delete(clipId);
+      return next;
+    });
   const [frame, setFrame] = useState({ width: 0, height: 0 });
   /** Área em volta do quadro (o palco), em px a partir do canto do quadro. */
   const [stage, setStage] = useState({ left: 0, top: 0, right: 0, bottom: 0 });
@@ -179,6 +248,20 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
     if (clip) layers.push({ clip, item: playable(clip)!, track });
   }
   const layerIds = new Set(layers.map((layer) => layer.clip.id));
+
+  // Mídias com chroma key: prepara a cópia legível (no app, lida pelo Rust; ver chromaSource.ts).
+  const keyedItems = clips.filter((clip) => clip.chroma && !clip.text).map((clip) => mediaById.get(clip.mediaId))
+    .filter((item): item is MediaItem => Boolean(item && !item.missing && item.url));
+  const keyedKey = keyedItems.map((item) => item.id).join("|");
+  useEffect(() => {
+    let alive = true;
+    for (const item of keyedItems) {
+      if (readable.has(item.id)) continue;
+      readableUrl(item).then((url) => { if (alive) setReadable((current) => current.has(item.id) ? current : new Map(current).set(item.id, url)); })
+        .catch((error) => console.warn("chroma key: não foi possível ler a mídia", error));
+    }
+    return () => { alive = false; };
+  }, [keyedKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Transições: no começo de um clipe com transição, o anterior (colado na mesma trilha) aparece por baixo.
   type Drawn = Layer & { incoming?: ReturnType<typeof transitionLook>; outgoing?: boolean; motion?: TransitionMotion; pixel?: number };
@@ -358,14 +441,23 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
       const placement = placementOf(clip);
       const baked = clip.text && frame.width ? bakedScale(clip.text, placement.scale, frame.width, frame.height) : 1;
       const layerPlacement = baked !== 1 ? { ...placement, scale: placement.scale / baked } : clip.placement;
+      // Chroma key: só depois que a cópia legível da mídia estiver pronta (até lá, mostra a original).
+      const keyedUrl = clip.chroma && !clip.text ? readable.get(item.id) ?? null : null;
       const layer = <div className="preview-layer" style={{ transform: placementTransform(layerPlacement) }}>
         {clip.text
           ? (frame.width > 0 && <TextCanvas text={clip.text} frame={frame} scale={baked} chars={typedChars(clip.text, playhead - clip.start)} style={style} />)
           : item.kind === "image"
-          ? <img className="preview-media" style={style} src={item.url} alt="" draggable={false}
-              onLoad={(event) => { const img = event.currentTarget; if (img.naturalWidth && img.naturalHeight) rememberAspect(item.id, img.naturalWidth / img.naturalHeight); }} />
-          : <SyncedMedia kind="video" url={item.url} clip={clip} playhead={playhead} playing={playing}
-              muted={silent || !audible(track) || Boolean(outgoing)} volume={gainOf(clip)} visible style={style} onAspect={(aspect) => rememberAspect(item.id, aspect)} />}
+          ? <>
+              <img className={keyedUrl ? "hidden-media" : "preview-media"} style={style} src={item.url} alt="" draggable={false}
+                onLoad={(event) => { const img = event.currentTarget; if (img.naturalWidth && img.naturalHeight) rememberAspect(item.id, img.naturalWidth / img.naturalHeight); }} />
+              {keyedUrl && <ChromaCanvas url={keyedUrl} source={null} chroma={clip.chroma!} style={style} />}
+            </>
+          : <>
+              <SyncedMedia key={keyedUrl ? "keyed" : "plain"} kind="video" url={keyedUrl ?? item.url} clip={clip} playhead={playhead} playing={playing}
+                muted={silent || !audible(track) || Boolean(outgoing)} volume={gainOf(clip)} visible={!keyedUrl} style={style}
+                onAspect={(aspect) => rememberAspect(item.id, aspect)} onElement={(video) => setSource(clip.id, video)} />
+              {keyedUrl && <ChromaCanvas source={sources.get(clip.id) ?? null} chroma={clip.chroma!} style={style} />}
+            </>}
       </div>;
       // Cortina: recorta o clipe novo no quadro (fora da posição dele); Escurecer: véu preto por cima.
       return <Fragment key={clip.id}>

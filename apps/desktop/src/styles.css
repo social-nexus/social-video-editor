@@ -413,3 +413,16 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .record-live { flex: 1; display: inline-flex; align-items: center; gap: 7px; font: 700 15px ui-monospace, Consolas, monospace; color: #fecdd3; }
 .record-live i { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 4px #ef444433; animation: rec-blink 1s infinite; }
 @keyframes rec-blink { 50% { opacity: .35; } }
+.chroma-title { margin-top: 14px; }
+
+/* Mini-abas: nunca encolhem (a linha tem rolagem lateral, então sem isso o conteúdo alto a espremia até sumir). */
+.props-tabs { flex: none; }
+.properties-panel > * { flex-shrink: 0; }
+
+.chroma-buttons { display: flex; gap: 6px; margin: 4px 0; }
+.chroma-buttons .button { flex: 1; }
+.chroma-buttons .button.on { border-color: #ec4899; color: #fce7f3; }
+.chroma-picker { margin: 4px 0 6px; }
+.chroma-picker img { display: block; width: 100%; border-radius: 6px; border: 1px solid #34343e; cursor: crosshair; }
+.chroma-picker small { display: block; margin-top: 4px; font-size: 9.5px; color: #8b8b96; }
+.swatch.chroma-current { cursor: default; outline: 1px dashed #71717a; outline-offset: 1px; }

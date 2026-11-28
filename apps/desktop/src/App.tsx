@@ -39,6 +39,7 @@ import RecordPanel, { type RecordOptions } from "./components/RecordPanel";
 import { encodeWav, recordingFileName } from "./lib/recorder";
 import { toBase64 } from "./lib/textExport";
 import { validLoop } from "./lib/loops";
+import { validChroma } from "./lib/chroma";
 import { AUTOSAVE_DELAY_MS, newAutosaveId, readRecovery, withAutosaveMeta, type Recovery } from "./lib/autosave";
 import { validColor } from "./lib/color";
 import { DEFAULT_DUCKING, validDucking } from "./lib/audio";
@@ -773,6 +774,7 @@ export default function App() {
       if (change.transition !== undefined) { if (change.transition) next.transition = change.transition; else delete next.transition; }
       if (change.color !== undefined) { if (change.color) next.color = change.color; else delete next.color; }
       if (change.loop !== undefined) { if (change.loop) next.loop = change.loop; else delete next.loop; }
+      if (change.chroma !== undefined) { if (change.chroma) next.chroma = change.chroma; else delete next.chroma; }
       for (const which of ["animIn", "animOut"] as const) {
         const value = change[which];
         if (value !== undefined) { if (value) next[which] = value; else delete next[which]; }
@@ -785,7 +787,8 @@ export default function App() {
       : change.placement ? `place-field:${clipId}`
       : change.transition ? `transition:${clipId}:${change.transition.type}`
       : change.color ? `color:${clipId}`
-      : change.loop ? `loop:${clipId}:${change.loop.type}` : undefined);
+      : change.loop ? `loop:${clipId}:${change.loop.type}`
+      : change.chroma ? `chroma:${clipId}` : undefined);
   }
 
   // ---- Narração gravada no editor ------------------------------------------------
@@ -1490,6 +1493,7 @@ export default function App() {
         return [{ id: typeof clip.id === "string" ? clip.id : crypto.randomUUID(), mediaId: text ? TEXT_MEDIA_ID : item!.id, trackId: track.id,
           ...(text ? { text } : {}),
           ...(validLoop(clip.loop) ? { loop: validLoop(clip.loop)! } : {}),
+          ...(!text && validChroma(clip.chroma) ? { chroma: validChroma(clip.chroma)! } : {}),
           start: Math.max(0, start), duration, inPoint: Number.isFinite(inPoint) ? Math.max(0, inPoint) : 0,
           ...(Number.isFinite(speed) && speed > 0 && speed !== 1 ? { speed } : {}),
           ...(Number.isFinite(volume) && volume >= 0 && volume < 1 ? { volume } : {}),
@@ -1712,7 +1716,9 @@ export default function App() {
   ];
   const propertiesPanel = (
     <aside className="properties-panel panel">
-      <div className="panel-heading dock-handle" onPointerDown={(event) => beginPanelDrag(event, "properties")} title="Arraste pelo título para mudar o painel de lugar"><div><span className="eyebrow">AJUSTES</span><h2>Propriedades</h2></div><Settings2 size={17} className="muted-icon" /></div>
+      <div className="panel-heading dock-handle" onPointerDown={(event) => beginPanelDrag(event, "properties")} title="Arraste pelo título para mudar o painel de lugar"><div><span className="eyebrow">AJUSTES</span><h2>Propriedades</h2></div>
+        <button className="icon-button small" title="Configurações do editor (duração das imagens e transições, salvamento, exportação…)"
+          onPointerDown={(event) => event.stopPropagation()} onClick={() => setSettingsOpen(true)}><Settings2 size={15} /></button></div>
       <div className="props-tabs" role="tablist" aria-label="Ajustes">
         {PROPS_TABS.map((tab) => <button key={tab.id} role="tab" aria-selected={propsTab === tab.id}
           className={`props-tab ${propsTab === tab.id ? "active" : ""} ${tab.needsClip && !visualClip ? "dim" : ""}`}
@@ -1740,7 +1746,8 @@ export default function App() {
         cutCount={clips.filter((clip) => !isLocked(clip.trackId) && previousAdjacent(clip, clips)).length}
         onApplyTransitionAll={applyTransitionToAllCuts} onMixTransitions={mixTransitionsOnCuts}
         visualClipCount={clips.filter((clip) => !isLocked(clip.trackId) && mediaOf(clip.mediaId)?.kind !== "audio").length}
-        onApplyColorAll={applyColorToAll} />
+        onApplyColorAll={applyColorToAll} onNotice={setNotice}
+        media={(() => { const item = mediaOf(visualClip.mediaId); return item && !item.missing && item.url && (item.kind === "image" || item.kind === "video") ? item : null; })()} />
         : <div className="properties-empty"><Clapperboard size={25} /><strong>Nenhum clipe selecionado</strong>
           <span>Clique num clipe de imagem ou vídeo na timeline (ou no preview) para ajustar {propsTab === "frame" ? "o enquadramento" : propsTab === "color" ? "a cor" : propsTab === "animation" ? "a animação" : "a transição"}.</span></div>)}
       {propsTab === "text" && <TextPanel clip={selectedClip?.text ? selectedClip : null} locked={selectedClip ? isLocked(selectedClip.trackId) : false}
