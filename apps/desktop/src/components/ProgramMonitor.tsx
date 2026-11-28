@@ -98,6 +98,8 @@ type Props = {
   onSelectClip: (clipId: string | null) => void;
   /** Nova posição durante o arraste; `gesture` junta o arraste inteiro num só passo de desfazer. */
   onPlacement: (clipId: string, placement: ClipPlacement, gesture: string) => void;
+  /** Sem som nenhum (gravando narração com o projeto silenciado). */
+  silent?: boolean;
 };
 
 type Layer = { clip: TimelineClip; item: MediaItem; track: Track };
@@ -122,7 +124,7 @@ let gestureCount = 0;
  * - Som: vídeos e áudios de todas as trilhas não silenciadas.
  * - Edição direta: clique seleciona o clipe; arraste move, cantos redimensionam, a bolinha de cima gira.
  */
-export default function ProgramMonitor({ media, tracks, clips, playhead, playing, frameAspect, selectedClipId, onSelectClip, onPlacement }: Props) {
+export default function ProgramMonitor({ media, tracks, clips, playhead, playing, frameAspect, selectedClipId, onSelectClip, onPlacement, silent }: Props) {
   const mediaById = useMemo(() => new Map(media.map((item) => [item.id, item])), [media]);
   const trackById = useMemo(() => new Map(tracks.map((track) => [track.id, track])), [tracks]);
   const [aspects, setAspects] = useState<Map<string, number>>(new Map());
@@ -363,7 +365,7 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
           ? <img className="preview-media" style={style} src={item.url} alt="" draggable={false}
               onLoad={(event) => { const img = event.currentTarget; if (img.naturalWidth && img.naturalHeight) rememberAspect(item.id, img.naturalWidth / img.naturalHeight); }} />
           : <SyncedMedia kind="video" url={item.url} clip={clip} playhead={playhead} playing={playing}
-              muted={!audible(track) || Boolean(outgoing)} volume={gainOf(clip)} visible style={style} onAspect={(aspect) => rememberAspect(item.id, aspect)} />}
+              muted={silent || !audible(track) || Boolean(outgoing)} volume={gainOf(clip)} visible style={style} onAspect={(aspect) => rememberAspect(item.id, aspect)} />}
       </div>;
       // Cortina: recorta o clipe novo no quadro (fora da posição dele); Escurecer: véu preto por cima.
       return <Fragment key={clip.id}>
@@ -374,7 +376,7 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
     {sounds.map((clip) => {
       const item = playable(clip)!;
       return <SyncedMedia key={clip.id} kind={item.kind === "audio" ? "audio" : "video"} url={item.url} clip={clip}
-        playhead={playhead} playing={playing} muted={false} volume={gainOf(clip)} visible={false} />;
+        playhead={playhead} playing={playing} muted={Boolean(silent)} volume={gainOf(clip)} visible={false} />;
     })}
     {/* Editando: o que passa do quadro aparece esmaecido em volta (a máscara escurece o palco). */}
     {editing && <div className="frame-mask" />}

@@ -4,7 +4,7 @@ import { effectiveAnimations } from "../lib/animations";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import {
   AudioLines, ChevronDown, Copy, Eye, EyeOff, Film, Lock, LockOpen, Magnet, Maximize2, Plus, Redo2, Scissors,
-  SquareSplitHorizontal, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut,
+  Mic, SquareSplitHorizontal, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 import type { Caption, ClipAudio, ClipGeometry, MediaItem, TimelineClip, Track, TrackKind } from "../types";
 import { formatSeconds, formatTimecode, parseSeconds, roundTime } from "../lib/time";
@@ -92,6 +92,8 @@ type Props = {
   /** Edição em cascata ligada (aparar e remover sem deixar buraco). */
   ripple: boolean;
   onToggleRipple: () => void;
+  /** Abre o painel de gravar narração. */
+  onRecord: () => void;
   /** Fim de um aparo em cascata: nova geometria do clipe e quanto os seguintes andam. */
   onRippleTrim: (clipId: string, geometry: ClipGeometry, shift: number) => void;
   /** Adiciona a transição padrão no corte antes deste clipe (e o seleciona). */
@@ -497,6 +499,7 @@ export default function Timeline(props: Props) {
             <button className={`icon-button small ripple-toggle ${props.ripple ? "on" : ""}`} aria-pressed={props.ripple} onClick={props.onToggleRipple}
               title={props.ripple ? "Edição em cascata LIGADA (R): aparar ou remover um clipe puxa os seguintes da trilha, sem deixar buraco. Clique para desligar."
                 : "Edição em cascata desligada (R): clique para ligar — aparar ou remover um clipe puxa os seguintes da trilha, sem deixar buraco."}><Magnet size={14} /></button>
+            <button className="icon-button small record-toggle" title="Gravar narração pelo microfone, a partir do playhead" onClick={props.onRecord}><Mic size={14} /></button>
           </div>
           <span className="timeline-timecode" title="Posição do playhead (← → move, Shift = 1s)">{formatTimecode(playhead)}</span>
           <div className="zoom-controls">

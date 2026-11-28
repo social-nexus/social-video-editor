@@ -35,10 +35,13 @@ import UnsavedDialog from "./components/UnsavedDialog";
 import { isIdentity, validPlacement } from "./lib/placement";
 import { DEFAULT_TEXT_DURATION, makeText, templateClip, TEXT_MEDIA_ID, validText, type TextTemplate } from "./lib/text";
 import TextPanel from "./components/TextPanel";
+import RecordPanel, { type RecordOptions } from "./components/RecordPanel";
+import { encodeWav, recordingFileName } from "./lib/recorder";
+import { toBase64 } from "./lib/textExport";
 import { validLoop } from "./lib/loops";
 import { AUTOSAVE_DELAY_MS, newAutosaveId, readRecovery, withAutosaveMeta, type Recovery } from "./lib/autosave";
 import { validColor } from "./lib/color";
-import { validDucking } from "./lib/audio";
+import { DEFAULT_DUCKING, validDucking } from "./lib/audio";
 import { makeTransition, mixTransitions, previousAdjacent, validTransition } from "./lib/transitions";
 import { endDrag, moveDrag, resolveDrop, type DragPayload, type DropSpot } from "./lib/dragMedia";
 import { forgetProject, loadRecent, projectFileName, rememberProject, setRecentThumb, thumbnailSource, type RecentProject, formatWhen } from "./lib/recent";
@@ -783,6 +786,55 @@ export default function App() {
       : change.transition ? `transition:${clipId}:${change.transition.type}`
       : change.color ? `color:${clipId}`
       : change.loop ? `loop:${clipId}:${change.loop.type}` : undefined);
+  }
+
+  // ---- Narração gravada no editor ------------------------------------------------
+  const [recordOpen, setRecordOpen] = useState(false);
+  const [recordingSilent, setRecordingSilent] = useState(false);
+
+  /** Começa a tocar a timeline no playhead para narrar em cima. */
+  function beginRecording(muteProject: boolean) {
+    const start = roundTime(playheadRef.current);
+    setPreviewMode("program");
+    setRecordingSilent(muteProject);
+    if (timelineEndRef.current > start + 0.05) setPlaying(true);
+    return start;
+  }
+
+  function abortRecording() {
+    setPlaying(false);
+    setRecordingSilent(false);
+    setNotice("Gravação descartada.");
+  }
+
+  /** Salva a gravação num WAV novo e coloca numa trilha de áudio livre a partir de onde começou. */
+  async function finishRecording(samples: Float32Array, sampleRate: number, start: number, options: RecordOptions) {
+    setPlaying(false);
+    setRecordingSilent(false);
+    const duration = roundTime(samples.length / sampleRate);
+    if (duration < 0.2) { setNotice("A gravação ficou curta demais e foi descartada."); return; }
+    const wav = encodeWav(samples, sampleRate);
+    const name = recordingFileName();
+    let item: MediaItem | undefined;
+    if (inTauri()) {
+      const path = await invoke<string>("save_recording", { projectPath, name, data: toBase64(wav.buffer as ArrayBuffer) });
+      item = (await importPaths([path]))[0];
+    } else {
+      // Fora do app (navegador): fica só na memória.
+      const file = new File([wav], name, { type: "audio/wav" });
+      item = { id: crypto.randomUUID(), file, path: null, url: URL.createObjectURL(file), name, kind: "audio", size: file.size, duration };
+      setMedia((current) => [...current, item!]);
+    }
+    if (!item) throw new Error("o arquivo não entrou na biblioteca");
+    const end = start + duration;
+    const { tracks: currentTracks, clips: currentClips } = timelineRef.current;
+    const free = currentTracks.find((track) => track.kind === "audio" && !track.locked
+      && !currentClips.some((clip) => clip.trackId === track.id && clip.start < end - 1e-6 && clip.start + clip.duration > start + 1e-6));
+    const used = dropMediaItem({ ...item, duration }, free?.id ?? "audio", start, duration);
+    if (!used) throw new Error("não coube na timeline");
+    const track = timelineRef.current.tracks.find((entry) => entry.id === used);
+    if (options.voiceTrack && track && !track.ducking) setTrackDucking(used, DEFAULT_DUCKING);
+    setNotice(`Narração de ${formatSeconds(duration)}s gravada${inTauri() ? ` em “${item.path}”` : " (só na memória, fora do app)"} e colocada em ${formatTimecode(start)}.`);
   }
 
   /** Conteúdo e aparência de um texto. Digitar / arrastar um controle vira um só passo de desfazer. */
@@ -1758,7 +1810,7 @@ export default function App() {
               <div className={`preview-canvas ratio-${ratio.replace(":", "-")}`}>
                 {previewMode === "program"
                   ? <><ProgramMonitor media={media} tracks={tracks} clips={clips} playhead={playhead} playing={playing}
-                      frameAspect={aspectOf(ratio)} selectedClipId={selectedClipId} onSelectClip={selectClipFromPreview} onPlacement={updatePlacement} />
+                      frameAspect={aspectOf(ratio)} selectedClipId={selectedClipId} onSelectClip={selectClipFromPreview} onPlacement={updatePlacement} silent={recordingSilent} />
                     <CaptionOverlay captions={captions} playhead={playhead} style={captionStyle} selectedId={selectedCaptionId} onSelect={editCaptionFromPreview}
                       onMove={moveCaptionInPreview} onMoveEnd={(captionId, x, y) => setCaptionMoveChoice({ captionId, x, y })} />
                     {captionMoveChoice && <div className="caption-move-choice" role="dialog" aria-label="Aplicar a nova posição">
@@ -1825,6 +1877,7 @@ export default function App() {
             onRemoveClip={removeClip}
             ripple={ripple}
             onToggleRipple={toggleRipple}
+            onRecord={() => { setPlaying(false); setRecordOpen(true); }}
             onRippleTrim={rippleTrimClip}
             onPlayheadChange={movePlayhead}
             onNotice={setNotice}
@@ -1852,6 +1905,7 @@ export default function App() {
       {unsavedDialog}
       {settingsDialog}
       {filesOver && <div className="files-over-hint">Solte os arquivos: em qualquer lugar entram na biblioteca; numa trilha da timeline, já entram no ponto onde soltar.</div>}
+      {recordOpen && <RecordPanel onBegin={beginRecording} onFinish={finishRecording} onAbort={abortRecording} onClose={() => setRecordOpen(false)} />}
       {exportOpen && <ExportDialog state={timeline} media={media} captionStyle={captionStyle} ratio={ratio} projectName={projectName}
         onClose={() => setExportOpen(false)} onNotice={setNotice} />}
       {assemblyOpen && <AssemblyDialog media={media} timelineHasClips={clips.length > 0} onClose={() => setAssemblyOpen(false)} onApply={applyAssembly} />}

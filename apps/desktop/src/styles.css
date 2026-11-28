@@ -392,3 +392,24 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .timeline-clip.text-clip { background: linear-gradient(180deg, #4c1d95, #3b0764); border-color: #7c3aed; }
 .timeline-clip.text-clip.selected { border-color: #c4b5fd; }
 .preview-text { pointer-events: none; }
+
+/* Gravar narração */
+.record-panel { position: fixed; right: 22px; bottom: 44px; z-index: 60; width: 320px; background: #15151c; border: 1px solid #34343f; border-radius: 12px; padding: 12px 14px 14px; box-shadow: 0 18px 50px #000a; display: flex; flex-direction: column; gap: 6px; }
+.record-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 700; color: #f4f4f5; }
+.record-head span { display: inline-flex; align-items: center; gap: 6px; }
+.record-head svg { color: #f472b6; }
+.record-error { margin: 0; font-size: 10.5px; color: #fca5a5; background: #7f1d1d33; border: 1px solid #7f1d1d; border-radius: 6px; padding: 6px 8px; }
+.record-meter { height: 8px; border-radius: 4px; background: #23232c; overflow: hidden; }
+.record-meter div { height: 100%; background: #52525b; transition: width .06s linear; }
+.record-meter div.good { background: linear-gradient(90deg, #22c55e, #84cc16); }
+.record-meter div.hot { background: linear-gradient(90deg, #22c55e, #f59e0b 70%, #ef4444); }
+.record-hint { font-size: 9.5px; color: #8b8b96; line-height: 1.35; }
+.record-options { border: 0; padding: 0; margin: 4px 0 0; display: flex; flex-direction: column; gap: 5px; }
+.record-options label { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: #c4c4cc; }
+.record-options input { accent-color: #ec4899; }
+.record-actions { display: flex; align-items: center; gap: 8px; margin-top: 6px; min-height: 36px; }
+.record-actions .record-button { flex: 1; }
+.record-countdown { flex: 1; text-align: center; font-size: 26px; font-weight: 800; color: #f472b6; }
+.record-live { flex: 1; display: inline-flex; align-items: center; gap: 7px; font: 700 15px ui-monospace, Consolas, monospace; color: #fecdd3; }
+.record-live i { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 4px #ef444433; animation: rec-blink 1s infinite; }
+@keyframes rec-blink { 50% { opacity: .35; } }

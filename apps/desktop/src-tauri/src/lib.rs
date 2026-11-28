@@ -106,6 +106,44 @@ fn autosave_remove(app: tauri::AppHandle, id: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Nome livre para um arquivo novo: "nome.wav", "nome-2.wav"… (nunca sobrescreve).
+fn free_path(dir: &Path, name: &str) -> std::path::PathBuf {
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+    let mut path = dir.join(name);
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{stem}-{n}.{ext}"));
+        n += 1;
+    }
+    path
+}
+
+/// Só letras, números, hífen e sublinhado, terminando em .wav.
+fn safe_recording_name(name: &str) -> Result<&str, String> {
+    let stem = name.strip_suffix(".wav").ok_or("A gravação precisa ser .wav.")?;
+    if stem.is_empty() || stem.len() > 80 || !stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("Nome de gravação inválido.".into());
+    }
+    Ok(name)
+}
+
+/// Grava a narração (WAV em base64): na pasta "Narrações" ao lado do projeto salvo, ou na pasta do app.
+/// Arquivo sempre novo (nunca sobrescreve). Devolve o caminho.
+#[tauri::command]
+fn save_recording(app: tauri::AppHandle, project_path: Option<String>, name: String, data: String) -> Result<String, String> {
+    let name = safe_recording_name(&name)?;
+    let dir = match project_path.as_deref().map(Path::new).and_then(|p| p.parent()).filter(|p| p.is_dir()) {
+        Some(folder) => folder.join("Narrações"),
+        None => app.path().app_data_dir().map_err(|e| format!("Pasta do app indisponível: {e}"))?.join("recordings"),
+    };
+    fs::create_dir_all(&dir).map_err(|e| format!("Não foi possível criar a pasta da narração: {e}"))?;
+    let bytes = fonts::decode_base64(&data)?;
+    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" { return Err("Gravação inválida.".into()); }
+    let path = free_path(&dir, name);
+    fs::write(&path, bytes).map_err(|e| format!("Não foi possível gravar a narração: {e}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 /// Diz se cada arquivo existe (projetos recentes que foram movidos ou apagados).
 #[tauri::command]
 fn paths_exist(paths: Vec<String>) -> Vec<bool> {
@@ -160,7 +198,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(render::RenderState::default())
         .invoke_handler(tauri::generate_handler![
-            app_version, save_project_file, read_project_file, media_file_info, list_media_files, read_text_file, write_text_file, paths_exist, autosave_write, autosave_list, autosave_remove,
+            app_version, save_project_file, read_project_file, media_file_info, list_media_files, read_text_file, write_text_file, paths_exist, autosave_write, autosave_list, autosave_remove, save_recording,
             render::ffmpeg_info, render::probe_media, render::start_render, render::cancel_render, render::media_thumbnail,
             fonts::list_system_fonts, fonts::clear_render_files, fonts::write_render_file, fonts::caption_font
         ])
@@ -170,6 +208,20 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn recordings_never_overwrite_or_escape() {
+        assert!(super::safe_recording_name("narracao-2026-11-28_14-05-09.wav").is_ok());
+        for bad in ["", ".wav", "x.mp3", "../x.wav", r"a\b.wav", "a b.wav"] {
+            assert!(super::safe_recording_name(bad).is_err(), "{bad}");
+        }
+        let dir = std::env::temp_dir().join(format!("sve-rec-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.wav"), b"x").unwrap();
+        assert_eq!(super::free_path(&dir, "a.wav"), dir.join("a-2.wav"));
+        assert_eq!(super::free_path(&dir, "b.wav"), dir.join("b.wav"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn autosave_id_never_leaves_the_folder() {
         assert!(super::safe_autosave_id("0f8e2c1a-1b2c-4d3e-9f00-123456789abc").is_ok());
