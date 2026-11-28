@@ -70,3 +70,15 @@ describe("sobreposição", () => {
     expect(overlayTrack([v1, v2], [], 0, 5)).toBe("v1");
   });
 });
+
+describe("altura das trilhas", () => {
+  it("fica entre o mínimo e o máximo; a normal não é salva", async () => {
+    const { clampTrackHeight, validTrackHeight, trackHeight, DEFAULT_TRACK_HEIGHT, MAX_TRACK_HEIGHT, MIN_TRACK_HEIGHT } = await import("./tracks");
+    expect(clampTrackHeight(5)).toBe(MIN_TRACK_HEIGHT);
+    expect(clampTrackHeight(999)).toBe(MAX_TRACK_HEIGHT);
+    expect(validTrackHeight("abc")).toBeNull();
+    expect(validTrackHeight(DEFAULT_TRACK_HEIGHT)).toBeNull();
+    expect(validTrackHeight(72.4)).toBe(72);
+    expect(trackHeight({})).toBe(DEFAULT_TRACK_HEIGHT);
+  });
+});

@@ -426,3 +426,14 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .chroma-picker img { display: block; width: 100%; border-radius: 6px; border: 1px solid #34343e; cursor: crosshair; }
 .chroma-picker small { display: block; margin-top: 4px; font-size: 9.5px; color: #8b8b96; }
 .swatch.chroma-current { cursor: default; outline: 1px dashed #71717a; outline-offset: 1px; }
+
+/* Altura das trilhas (--lane-h vem de cada trilha) */
+.track-row { --lane-h: 41px; min-height: 0; height: calc(var(--lane-h) + 1px); }
+.track-row .track-lane { min-height: 0; height: calc(var(--lane-h) + 1px); }
+.track-row .timeline-clip { height: calc(var(--lane-h) - 9px); }
+.track-row .track-label { position: sticky; overflow: hidden; }
+.track-row.short .track-label .track-volume { display: none; }
+.track-row.short .timeline-clip { top: 3px; height: calc(var(--lane-h) - 5px); }
+.track-resize { position: absolute; left: 0; right: 0; bottom: -2px; height: 6px; cursor: ns-resize; z-index: 6; }
+.track-resize:hover { background: linear-gradient(transparent 2px, #ec4899aa 2px, #ec4899aa 4px, transparent 4px); }
+.timeline-clip .clip-thumbs { position: absolute; inset: 0; background-repeat: repeat-x; background-size: auto 100%; background-position: left center; opacity: .55; pointer-events: none; }

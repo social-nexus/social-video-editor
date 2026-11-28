@@ -20,7 +20,7 @@ type PropsTab = "media" | "text" | EffectsSection | "audio" | "captions";
 import { makeMotion, MOTION_PRESETS, presetForIndex } from "./lib/effects";
 import { validAnimation } from "./lib/animations";
 import { validCaptionStyle } from "./lib/captionWords";
-import { defaultTracks, firstTrackFor, freeBounds, newTrack, overwriteRange, trackEnd, trackKindFor, overlayTrack } from "./lib/tracks";
+import { defaultTracks, firstTrackFor, freeBounds, newTrack, overwriteRange, trackEnd, trackKindFor, overlayTrack , clampTrackHeight, DEFAULT_TRACK_HEIGHT, trackHeight, validTrackHeight } from "./lib/tracks";
 import { emptyHistory, mapHistory, record, redo, undo, type History } from "./lib/history";
 import Timeline, { type TrackFlag } from "./components/Timeline";
 import ProgramMonitor from "./components/ProgramMonitor";
@@ -734,6 +734,23 @@ export default function App() {
       if (ducking) next.ducking = ducking; else delete next.ducking;
       return next;
     }) }), ducking ? `ducking:${trackId}` : undefined);
+  }
+
+  /** Altura de uma trilha (ou de todas, com `trackId` null). Arrastar a borda vira um só passo de desfazer. */
+  function setTrackHeight(trackId: string | null, height: number, gesture?: string) {
+    const clean = clampTrackHeight(height);
+    editTimeline((state) => {
+      let changed = false;
+      const tracks = state.tracks.map((track) => {
+        if (trackId && track.id !== trackId) return track;
+        if (trackHeight(track) === clean) return track;
+        changed = true;
+        const next = { ...track };
+        if (clean === DEFAULT_TRACK_HEIGHT) delete next.height; else next.height = clean;
+        return next;
+      });
+      return changed ? { ...state, tracks } : state;
+    }, gesture ? `track-height:${gesture}` : undefined);
   }
 
   function setTrackVolume(trackId: string, volume: number) {
@@ -1471,7 +1488,8 @@ export default function App() {
           return { id: track.id, kind: track.kind, hidden: Boolean(track.hidden), muted: Boolean(track.muted), locked: Boolean(track.locked),
             ...(Number.isFinite(volume) && volume >= 0 && volume < 1 ? { volume } : {}),
             ...(track.solo ? { solo: true } : {}),
-            ...(validDucking(track.ducking) ? { ducking: validDucking(track.ducking)! } : {}) };
+            ...(validDucking(track.ducking) ? { ducking: validDucking(track.ducking)! } : {}),
+            ...(validTrackHeight(track.height) ? { height: validTrackHeight(track.height)! } : {}) };
         });
       if (!restoredTracks.some((track) => track.kind === "video")) restoredTracks.unshift(newTrack("video"));
       if (!restoredTracks.some((track) => track.kind === "audio")) restoredTracks.push(newTrack("audio"));
@@ -1884,6 +1902,7 @@ export default function App() {
             onRemoveClip={removeClip}
             ripple={ripple}
             onToggleRipple={toggleRipple}
+            onSetTrackHeight={setTrackHeight}
             onRecord={() => { setPlaying(false); setRecordOpen(true); }}
             onRippleTrim={rippleTrimClip}
             onPlayheadChange={movePlayhead}

@@ -3,6 +3,28 @@ import { MIN_CLIP_DURATION, roundTime } from "./time";
 import { clipEnd, clipSpeed } from "./timeline";
 import { sliceMotion } from "./effects";
 
+/** Altura das trilhas na timeline (px da faixa). */
+export const DEFAULT_TRACK_HEIGHT = 41;
+export const MIN_TRACK_HEIGHT = 28;
+export const MAX_TRACK_HEIGHT = 180;
+export const TRACK_HEIGHT_PRESETS = [
+  { id: "compact", label: "Compacta", height: 30 },
+  { id: "normal", label: "Normal", height: DEFAULT_TRACK_HEIGHT },
+  { id: "tall", label: "Alta", height: 72 },
+  { id: "huge", label: "Muito alta", height: 120 },
+] as const;
+
+export const clampTrackHeight = (height: number) => Math.round(Math.min(MAX_TRACK_HEIGHT, Math.max(MIN_TRACK_HEIGHT, height)));
+export const trackHeight = (track: Pick<Track, "height">) => track.height ?? DEFAULT_TRACK_HEIGHT;
+
+/** Altura salva no projeto (ausente = normal). */
+export function validTrackHeight(value: unknown): number | null {
+  const height = Number(value);
+  if (!Number.isFinite(height)) return null;
+  const clean = clampTrackHeight(height);
+  return clean === DEFAULT_TRACK_HEIGHT ? null : clean;
+}
+
 export const trackKindFor = (kind: MediaKind): TrackKind => kind === "audio" ? "audio" : "video";
 
 export const newTrack = (kind: TrackKind, id: string = crypto.randomUUID()): Track =>

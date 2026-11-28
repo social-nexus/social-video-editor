@@ -1,7 +1,8 @@
 import { textLabel } from "../lib/text";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { effectiveAnimations } from "../lib/animations";
-import type { PointerEvent as ReactPointerEvent } from "react";
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
+import ClipThumbs, { THUMB_MIN_HEIGHT } from "./ClipThumbs";
 import {
   AudioLines, ChevronDown, Copy, Eye, EyeOff, Film, Lock, LockOpen, Magnet, Maximize2, Plus, Redo2, Scissors,
   Mic, SquareSplitHorizontal, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut,
@@ -12,7 +13,7 @@ import {
   applyClipDrag, clampClipDuration, clipEnd, clipSpeed, maxClipDuration, nearestSnap, rippleFollowers, rippleTrim, rulerStep, snapTargetsFor, sourceDurationOf,
   type DragMode,
 } from "../lib/timeline";
-import { freeBounds, trackKindFor, trackLabel } from "../lib/tracks";
+import { freeBounds, trackKindFor, trackLabel , DEFAULT_TRACK_HEIGHT, TRACK_HEIGHT_PRESETS, trackHeight } from "../lib/tracks";
 import { clipVolume, effectiveFades, formatPercent, trackVolume } from "../lib/audio";
 import ClipWaveform from "./ClipWaveform";
 import CaptionLane, { CaptionEditBar } from "./CaptionLane";
@@ -94,6 +95,8 @@ type Props = {
   onToggleRipple: () => void;
   /** Abre o painel de gravar narração. */
   onRecord: () => void;
+  /** Altura de uma trilha (null = todas); `gesture` junta o arraste num só passo de desfazer. */
+  onSetTrackHeight: (trackId: string | null, height: number, gesture?: string) => void;
   /** Fim de um aparo em cascata: nova geometria do clipe e quanto os seguintes andam. */
   onRippleTrim: (clipId: string, geometry: ClipGeometry, shift: number) => void;
   /** Adiciona a transição padrão no corte antes deste clipe (e o seleciona). */
@@ -147,6 +150,13 @@ export default function Timeline(props: Props) {
 
   const selectedClip = clips.find((clip) => clip.id === selectedClipId) ?? null;
   const selectedMedia = selectedClip ? mediaById.get(selectedClip.mediaId) ?? null : null;
+  /** Altura comum a todas as trilhas ("" = cada uma de um jeito). */
+  const allHeightPreset = (() => {
+    const heights = new Set(tracks.map(trackHeight));
+    if (heights.size !== 1) return "";
+    const only = [...heights][0];
+    return TRACK_HEIGHT_PRESETS.find((preset) => preset.height === only)?.id ?? "";
+  })();
   const selectedSource = sourceDurationOf(selectedMedia);
   const selectedLocked = selectedClip ? Boolean(trackById.get(selectedClip.trackId)?.locked) : false;
 
@@ -428,7 +438,7 @@ export default function Timeline(props: Props) {
     });
   }
 
-  function renderClip(clip: TimelineClip, locked: boolean) {
+  function renderClip(clip: TimelineClip, locked: boolean, laneHeight: number) {
     const item = mediaById.get(clip.mediaId);
     const audio = item?.kind === "audio";
     const geometry = geometryOf(clip);
@@ -443,7 +453,8 @@ export default function Timeline(props: Props) {
     return <div key={clip.id} className={classes} style={{ left: geometry.start * pps, width }}
       onPointerDown={(event) => beginDrag(event, clip, "move")}
       title={`${clip.text ? `Texto: ${textLabel(clip.text)}` : item?.name ?? "Mídia não vinculada"} · ${formatSeconds(geometry.duration)}s${sound && volume !== 1 ? ` · volume ${formatPercent(volume)}` : ""}`}>
-      {sound && item && <ClipWaveform item={item} inPoint={geometry.inPoint} sourceSpan={geometry.duration * clipSpeed(clip)} width={width} height={30} />}
+      {!audio && !clip.text && item && laneHeight >= THUMB_MIN_HEIGHT && <ClipThumbs item={item} time={geometry.inPoint} />}
+      {sound && item && <ClipWaveform item={item} inPoint={geometry.inPoint} sourceSpan={geometry.duration * clipSpeed(clip)} width={width} height={Math.max(12, laneHeight - 11)} />}
       {fades.fadeIn > 0 && <div className="clip-fade in" style={{ width: fades.fadeIn * pps }} />}
       {fades.fadeOut > 0 && <div className="clip-fade out" style={{ width: fades.fadeOut * pps }} />}
       {!audio && (clip.animIn || clip.animOut) && (() => {
@@ -464,10 +475,27 @@ export default function Timeline(props: Props) {
     </div>;
   }
 
+  /** Arrastar a borda de baixo do nome da trilha muda a altura dela (duplo clique volta ao normal). */
+  function beginTrackResize(event: ReactPointerEvent<HTMLDivElement>, track: Track) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const startY = event.clientY, from = trackHeight(track), gesture = `${track.id}:${Date.now()}`;
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+    const move = (moveEvent: PointerEvent) => props.onSetTrackHeight(track.id, from + moveEvent.clientY - startY, gesture);
+    const up = () => { target.removeEventListener("pointermove", move); target.removeEventListener("pointerup", up); target.removeEventListener("pointercancel", up); };
+    target.addEventListener("pointermove", move);
+    target.addEventListener("pointerup", up);
+    target.addEventListener("pointercancel", up);
+  }
+
   function renderTrackHeader(track: Track) {
     const sameKind = tracks.filter((entry) => entry.kind === track.kind).length;
     const empty = !clips.some((clip) => clip.trackId === track.id);
     return <div className={`track-label ${track.kind}`}>
+      <div className="track-resize" title="Arraste para mudar a altura da trilha (duplo clique volta ao normal)"
+        onPointerDown={(event) => beginTrackResize(event, track)} onDoubleClick={() => props.onSetTrackHeight(track.id, DEFAULT_TRACK_HEIGHT)} />
       <b>{trackLabel(track, tracks)}</b>
       {track.kind === "video" && <button className={track.hidden ? "active" : ""} title={track.hidden ? "Mostrar trilha no preview" : "Ocultar trilha no preview"}
         onClick={() => props.onToggleTrack(track.id, "hidden")}>{track.hidden ? <EyeOff size={12} /> : <Eye size={12} />}</button>}
@@ -508,6 +536,11 @@ export default function Timeline(props: Props) {
             <button className="icon-button small" title="Aumentar zoom (Ctrl + roda do mouse)" onClick={() => zoomTo(pps * 1.25)} disabled={pps >= MAX_PPS}><ZoomIn size={14} /></button>
             <button className="icon-button small" title="Ajustar a timeline à janela" onClick={zoomToFit} disabled={totalDuration <= 0}><Maximize2 size={13} /></button>
           </div>
+          <label className="ratio-select" title="Altura de todas as trilhas (cada uma também se ajusta arrastando a borda de baixo do nome dela)"> <span>Altura</span>
+            <select value={allHeightPreset} onChange={(event) => { const preset = TRACK_HEIGHT_PRESETS.find((entry) => entry.id === event.target.value); if (preset) props.onSetTrackHeight(null, preset.height); }}>
+              {allHeightPreset === "" && <option value="">Misturada</option>}
+              {TRACK_HEIGHT_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}
+            </select><ChevronDown size={13} /></label>
           <label className="ratio-select"> <span>Formato</span><select value={ratio} onChange={(event) => props.onRatioChange(event.target.value)}><option>16:9</option><option>9:16</option><option>1:1</option><option>3:4</option><option>4:5</option></select><ChevronDown size={13} /></label>
           <button className="button secondary compact" onClick={props.onAddClip} disabled={!canAddClip}><Plus size={14} /> Adicionar clipe</button>
         </div>
@@ -562,12 +595,14 @@ export default function Timeline(props: Props) {
           </div>
           {orderedTracks.map((track) => {
             const dropTarget = drag?.moved && drag.trackId === track.id && drag.mode === "move";
-            return <div key={track.id} className={`track-row ${track.locked ? "locked" : ""} ${track.hidden ? "hidden-track" : ""}`}>
+            const laneHeight = trackHeight(track);
+            return <div key={track.id} className={`track-row ${track.locked ? "locked" : ""} ${track.hidden ? "hidden-track" : ""} ${laneHeight < 36 ? "short" : ""}`}
+              style={{ "--lane-h": `${laneHeight}px` } as CSSProperties}>
               {renderTrackHeader(track)}
               <div className={`track-lane ${track.kind === "audio" ? "audio-lane" : ""} ${dropTarget ? "drop-target" : ""}`} data-track-id={track.id}
                 style={{ width: laneWidth, backgroundImage: laneBackground }} onPointerDown={laneClick}
 >
-                {clips.filter((clip) => trackOf(clip) === track.id).map((clip) => renderClip(clip, track.locked))}
+                {clips.filter((clip) => trackOf(clip) === track.id).map((clip) => renderClip(clip, track.locked, laneHeight))}
                 {track.kind === "video" && !drag && renderCuts(track)}
                 {mediaGhost(track.id)}
               </div>
