@@ -180,7 +180,14 @@
 .start-nav { display: flex; align-items: center; gap: 10px; padding: 11px 12px; border-radius: 9px; border: 1px solid transparent; background: none; color: #a1a1aa; font-size: 12px; font-weight: 600; text-align: left; }
 .start-nav:hover { background: #1a1a22; color: #fff; }
 .start-nav.active { background: linear-gradient(105deg, #ec489922, #fb923c18); border-color: #ec489944; color: #fff; }
-.start-version { margin-top: auto; color: #5f5f6b; font-size: 9px; }
+.start-discord { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; border: 1px solid #2a2a35;
+  background: #15151c; color: #e4e4e7; text-decoration: none; transition: .15s; }
+.start-discord:hover { border-color: #5865f2aa; background: #1b1b26; }
+.start-discord img { width: 30px; height: 30px; flex: none; object-fit: contain; }
+.start-discord span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.start-discord b { font-size: 11px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.start-discord small { font-size: 9.5px; color: #8b8b98; }
+.start-version { color: #5f5f6b; font-size: 9px; }
 .start-main { overflow: auto; padding: 26px 30px 40px; display: flex; flex-direction: column; gap: 16px; }
 .start-ratio { display: flex; align-items: center; gap: 12px; font-size: 11px; color: #a1a1aa; }
 .start-ratio small { color: #6f6f7b; font-size: 10px; }

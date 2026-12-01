@@ -6,6 +6,8 @@ import type { Recovery } from "../lib/autosave";
 import { formatWhen } from "../lib/recent";
 import { formatTimecode } from "../lib/time";
 
+const DISCORD_URL = "https://discord.gg/nEjHQzgz3d";
+
 export const RATIOS = [
   { id: "9:16", label: "9:16", hint: "Shorts, Reels, TikTok" },
   { id: "16:9", label: "16:9", hint: "YouTube" },
@@ -66,6 +68,11 @@ export default function StartScreen({ version, recent, ratio, onRatioChange, onN
         <button className="start-nav" onClick={onOpenDialog} title="Ctrl+O"><FolderOpen size={16} /> Abrir projeto…</button>
         <button className="start-nav" onClick={onSettings}><Settings2 size={16} /> Configurações</button>
       </nav>
+      <a className="start-discord" href={DISCORD_URL} target="_blank" rel="noreferrer" title="Entrar no servidor do Discord"
+        onClick={(event) => { event.preventDefault(); invoke("open_link", { url: DISCORD_URL }).catch(() => window.open(DISCORD_URL, "_blank")); }}>
+        <img src="/social-nexus.png" alt="" />
+        <span><b>Social Nexus 🎙️📽️</b><small>Entre no nosso Discord</small></span>
+      </a>
       <small className="start-version">Social Video Editor v{version} · projeto local</small>
     </aside>
 

@@ -166,6 +166,22 @@ fn write_text_file(path: String, contents: String) -> Result<(), String> {
     fs::write(&path, contents).map_err(|error| format!("Não foi possível gravar o arquivo: {error}"))
 }
 
+/// Links que o app pode abrir no navegador padrão (só estes, nada vindo de projetos ou mídias).
+const ALLOWED_LINKS: &[&str] = &["https://discord.gg/nEjHQzgz3d"];
+
+/// Abre um link permitido no navegador padrão do sistema.
+#[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    if !ALLOWED_LINKS.contains(&url.as_str()) { return Err("Link não permitido.".into()); }
+    #[cfg(target_os = "windows")]
+    let result = std::process::Command::new("explorer").arg(&url).spawn();
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg(&url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = std::process::Command::new("xdg-open").arg(&url).spawn();
+    result.map(|_| ()).map_err(|error| format!("Não foi possível abrir o link: {error}"))
+}
+
 /// Bytes de um arquivo de mídia (chroma key no preview: a mídia precisa vir da memória para o
 /// canvas poder ler os pixels). Só arquivos de mídia, até 1 GB.
 #[tauri::command]
@@ -212,7 +228,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(render::RenderState::default())
         .invoke_handler(tauri::generate_handler![
-            app_version, save_project_file, read_project_file, media_file_info, list_media_files, read_text_file, write_text_file, paths_exist, autosave_write, autosave_list, autosave_remove, save_recording, read_media_file,
+            app_version, save_project_file, read_project_file, media_file_info, list_media_files, read_text_file, write_text_file, paths_exist, autosave_write, autosave_list, autosave_remove, save_recording, read_media_file, open_link,
             render::ffmpeg_info, render::probe_media, render::start_render, render::cancel_render, render::media_thumbnail, render::media_frame,
             fonts::list_system_fonts, fonts::clear_render_files, fonts::write_render_file, fonts::caption_font
         ])
