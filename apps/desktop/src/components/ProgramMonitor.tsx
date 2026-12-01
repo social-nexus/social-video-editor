@@ -455,7 +455,11 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
       const anim = clipAnimationAt(clip, playhead);
       const transform = [motion ? motionTransform(motion) : undefined, animationTransform(anim), frameTransform(clipFrameAt(clip, playhead))].filter(Boolean).join(" ");
       const opacity = anim.opacity * (incoming ? (incoming.hideIncoming ? 0 : incoming.opacity) : 1);
-      const style: CSSProperties = { objectFit: clip.fit ?? DEFAULT_FIT, transform: transform || undefined, ...(opacity < 1 ? { opacity } : {}),
+      // Esticar: o elemento ganha o tamanho certo e a imagem preenche ele inteiro (deforma, como na exportação).
+      const stretched = clip.fit === "stretch" || clip.fit === "stretch-x" || clip.fit === "stretch-y";
+      const box = stretched ? sizeOf({ clip, item, track }) : null;
+      const style: CSSProperties = { objectFit: stretched ? "fill" : clip.fit === "cover" ? "cover" : "contain", transform: transform || undefined, ...(opacity < 1 ? { opacity } : {}),
+        ...(box ? { position: "absolute", width: `${box.w * 100}%`, height: `${box.h * 100}%`, left: `${(1 - box.w) * 50}%`, top: `${(1 - box.h) * 50}%` } : {}),
         ...(cropViewBox(clip.crop) ? { objectViewBox: cropViewBox(clip.crop) } as CSSProperties : {}),
         ...(filterOf(clip, pixel) ? { filter: filterOf(clip, pixel) } : {}) };
       // Texto: o aumento é desenhado direto nas letras (nítido) quando cabe no quadro.

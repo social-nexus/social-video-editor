@@ -5,7 +5,7 @@ import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import ClipThumbs, { THUMB_MIN_HEIGHT } from "./ClipThumbs";
 import {
   AudioLines, ChevronDown, Copy, Eye, EyeOff, Film, Lock, LockOpen, Magnet, Maximize2, Plus, Redo2, Scissors,
-  Crop as CropIcon, Mic, SquareSplitHorizontal, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut,
+  Crop as CropIcon, Mic, SquareSplitHorizontal, Unlink, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 import type { Caption, ClipAudio, ClipGeometry, MediaItem, TimelineClip, Track, TrackKind } from "../types";
 import { formatSeconds, formatTimecode, parseSeconds, roundTime } from "../lib/time";
@@ -88,6 +88,8 @@ type Props = {
   onSetClipSpeed: (clipId: string, speed: number) => void;
   /** Abre o editor de corte do clipe. */
   onOpenCrop: (clipId: string) => void;
+  /** Separa o som do vídeo num clipe de áudio. */
+  onDetachAudio: (clipId: string) => void;
   onSetTrackVolume: (trackId: string, volume: number) => void;
   onPlayheadChange: (seconds: number) => void;
   onNotice: (message: string) => void;
@@ -571,6 +573,10 @@ export default function Timeline(props: Props) {
                 .map((speed) => <option key={speed} value={speed}>{String(speed).replace(".", ",")}×</option>)}
             </select></label>}
           {selectedClip.inPoint > 0 && <span className="clip-edit-hint">entrada na mídia {formatSeconds(selectedClip.inPoint)}s</span>}
+          {selectedMedia?.kind === "video" && trackOf(selectedClip) && tracks.find((track) => track.id === trackOf(selectedClip))?.kind === "video" &&
+            <button className="button secondary compact" disabled={clipVolume(selectedClip) === 0}
+              title={clipVolume(selectedClip) === 0 ? "O som deste vídeo já está separado (ou mudo)" : "Separar o som do vídeo: ele vira um clipe numa trilha de áudio e o vídeo fica mudo"}
+              onClick={() => props.onDetachAudio(selectedClip.id)}><Unlink size={12} /> Separar áudio</button>}
           {selectedMedia && !selectedClip.text && (selectedMedia.kind === "video" || selectedMedia.kind === "image") &&
             <button className="button secondary compact" title="Escolher o pedaço da imagem/vídeo que aparece" onClick={() => props.onOpenCrop(selectedClip.id)}><CropIcon size={12} /> {selectedClip.crop ? "Corte…" : "Cortar…"}</button>}
           <button className="button secondary compact" title="Remover clipe da timeline" onClick={() => props.onRemoveClip(selectedClip.id)}><X size={12} /> Remover</button>

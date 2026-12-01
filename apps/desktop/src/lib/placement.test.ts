@@ -81,3 +81,16 @@ describe("ímã das guias", () => {
     expect(snapBox({ left: 2, top: 0, right: 52, bottom: 10 }, [0, 150], [], 6).dx).toBe(-2); // borda → 0
   });
 });
+
+describe("esticar", () => {
+  it("largura, altura ou tudo até as bordas do quadro", async () => {
+    const { contentSize } = await import("./placement");
+    // Vídeo 16:9 num quadro 9:16: encaixado fica uma faixa no meio.
+    const contain = contentSize("contain", 16 / 9, 9 / 16);
+    expect(contentSize("stretch-x", 16 / 9, 9 / 16)).toEqual({ w: 1, h: contain.h });
+    expect(contentSize("stretch-y", 16 / 9, 9 / 16)).toEqual({ w: 1, h: 1 });
+    expect(contentSize("stretch", 4 / 3, 9 / 16)).toEqual({ w: 1, h: 1 });
+    // Imagem em pé num quadro deitado: esticar na largura ocupa a largura toda.
+    expect(contentSize("stretch-x", 9 / 16, 16 / 9).w).toBe(1);
+  });
+});

@@ -142,7 +142,8 @@ export type AnimationType = "fade" | "zoom-in" | "zoom-out" | "pop" | "slide-lef
 
 export type ClipAnimation = { type: AnimationType; duration: number };
 
-export type ClipFit = "contain" | "cover";
+/** Encaixar (inteira), preencher (corta as sobras) ou esticar até as bordas: na largura, na altura ou nas duas (deforma). */
+export type ClipFit = "contain" | "cover" | "stretch" | "stretch-x" | "stretch-y";
 
 export type MotionPreset = "none" | "zoom-in" | "zoom-out" | "pan-right" | "pan-left" | "pan-down" | "pan-up" | "custom";
 

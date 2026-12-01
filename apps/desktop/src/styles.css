@@ -508,3 +508,5 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .crop-time input { flex: 1; accent-color: #ec4899; }
 .crop-info { font-size: 10px; color: #858591; font-variant-numeric: tabular-nums; }
 .crop-actions { display: flex; gap: 8px; margin-left: auto; }
+
+.clip-edit-controls .button svg { flex: none; }

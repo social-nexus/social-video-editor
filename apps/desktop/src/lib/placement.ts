@@ -51,9 +51,16 @@ export const placementTransform = (p: ClipPlacement | undefined) => isIdentity(p
  * Encaixar: a mídia inteira cabe; Preencher: cobre o quadro (o que sobra é cortado).
  */
 export function contentSize(fit: ClipFit | undefined, mediaAspect: number | null, frameAspect: number) {
-  if (fit === "cover" || !mediaAspect || !(mediaAspect > 0) || !(frameAspect > 0)) return { w: 1, h: 1 };
-  return mediaAspect >= frameAspect ? { w: 1, h: frameAspect / mediaAspect } : { w: mediaAspect / frameAspect, h: 1 };
+  if (fit === "cover" || fit === "stretch" || !mediaAspect || !(mediaAspect > 0) || !(frameAspect > 0)) return { w: 1, h: 1 };
+  const contained = mediaAspect >= frameAspect ? { w: 1, h: frameAspect / mediaAspect } : { w: mediaAspect / frameAspect, h: 1 };
+  // Esticar numa direção: aquele lado vai até a borda do quadro, o outro fica como no encaixar.
+  if (fit === "stretch-x") return { w: 1, h: contained.h };
+  if (fit === "stretch-y") return { w: contained.w, h: 1 };
+  return contained;
 }
+
+export const isValidFit = (value: unknown): value is ClipFit =>
+  value === "contain" || value === "cover" || value === "stretch" || value === "stretch-x" || value === "stretch-y";
 
 type Point = { x: number; y: number };
 type Frame = { width: number; height: number };

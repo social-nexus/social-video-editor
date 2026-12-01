@@ -148,6 +148,15 @@ export default function EffectsPanel(props: Props) {
             title="Preenche o quadro todo (corta as sobras)" onClick={() => onChange(clip.id, { fit: "cover" })}>Preencher</button>
         </div>
       </div>
+      <div className="caption-setting"><span>Esticar</span>
+        <div className="segmented small" role="radiogroup" aria-label="Esticar até as bordas do quadro">
+          {([["stretch-x", "Largura", "Estica na horizontal até as bordas do quadro (a altura fica como no encaixar)"],
+            ["stretch-y", "Altura", "Estica na vertical até as bordas do quadro (a largura fica como no encaixar)"],
+            ["stretch", "Tudo", "Estica nas duas direções e ocupa o quadro inteiro (deforma a imagem)"]] as [ClipFit, string, string][]).map(([value, label, hint]) =>
+            <button key={value} role="radio" aria-checked={fit === value} className={fit === value ? "active" : ""} title={hint}
+              onClick={() => onChange(clip.id, { fit: fit === value ? "contain" : value })}>{label}</button>)}
+        </div>
+      </div>
       <PlacementFields clip={clip} onChange={onChange} />
       {props.media && <div className="caption-setting"><span>Corte</span>
         <button className="button secondary compact" onClick={() => props.onOpenCrop(clip.id)} title="Escolher o pedaço da imagem/vídeo que aparece (abre o editor de corte)">

@@ -100,6 +100,11 @@ export function tempoChain(speed: number): string[] {
  * Sempre com canal de transparência (PNG transparente continua transparente).
  */
 function fitFilter(clip: TimelineClip, width: number, height: number) {
+  const pad = `format=yuva420p,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black@0`;
+  // Esticar (deforma): até as bordas nas duas direções, ou só numa (a outra fica como no encaixar).
+  if (clip.fit === "stretch") return `scale=${width}:${height}:flags=bicubic,format=yuva420p`;
+  if (clip.fit === "stretch-x") return `scale=w=${width}:h='max(2,min(${height},trunc(${width}*ih/iw/2)*2))':flags=bicubic,${pad}`;
+  if (clip.fit === "stretch-y") return `scale=w='max(2,min(${width},trunc(${height}*iw/ih/2)*2))':h=${height}:flags=bicubic,${pad}`;
   return clip.fit === "cover"
     ? `scale=${width}:${height}:force_original_aspect_ratio=increase:flags=bicubic,crop=${width}:${height},format=yuva420p`
     : `scale=${width}:${height}:force_original_aspect_ratio=decrease:flags=bicubic,format=yuva420p,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black@0`;

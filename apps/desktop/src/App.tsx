@@ -36,7 +36,7 @@ import SettingsDialog from "./components/SettingsDialog";
 import Splitter from "./components/Splitter";
 import { clampSide, clampTimeline, DEFAULT_DOCKS, loadDocks, loadLayout, moveDock, sameDocks, saveDocks, saveLayout, type Docks, type PanelId, type PanelLayout } from "./lib/layout";
 import UnsavedDialog from "./components/UnsavedDialog";
-import { isIdentity, validPlacement } from "./lib/placement";
+import { isIdentity, validPlacement , isValidFit } from "./lib/placement";
 import { DEFAULT_TEXT_DURATION, makeText, templateClip, TEXT_MEDIA_ID, validText, type TextTemplate } from "./lib/text";
 import TextPanel from "./components/TextPanel";
 import RecordPanel, { type RecordOptions } from "./components/RecordPanel";
@@ -741,6 +741,36 @@ export default function App() {
       if (ducking) next.ducking = ducking; else delete next.ducking;
       return next;
     }) }), ducking ? `ducking:${trackId}` : undefined);
+  }
+
+  /**
+   * Separar o áudio: o som do vídeo vira um clipe de áudio (mesmo trecho, tempo, velocidade e fades) numa trilha
+   * de áudio livre naquele trecho (ou numa nova), e o vídeo fica mudo. Um só passo de desfazer.
+   */
+  function detachAudio(clipId: string) {
+    const clip = timelineRef.current.clips.find((entry) => entry.id === clipId);
+    if (!clip || isLocked(clip.trackId) || mediaOf(clip.mediaId)?.kind !== "video") return;
+    const audioId = crypto.randomUUID();
+    let created = false;
+    editTimeline((state) => {
+      const end = clip.start + clip.duration;
+      const free = state.tracks.find((track) => track.kind === "audio" && !track.locked
+        && !state.clips.some((other) => other.trackId === track.id && other.start < end - 1e-6 && other.start + other.duration > clip.start + 1e-6));
+      let tracks = state.tracks;
+      let trackId = free?.id;
+      if (!trackId) { const track = newTrack("audio"); tracks = [...tracks, track]; trackId = track.id; created = true; }
+      const sound: TimelineClip = { id: audioId, mediaId: clip.mediaId, trackId, start: clip.start, duration: clip.duration, inPoint: clip.inPoint,
+        ...(clip.speed ? { speed: clip.speed } : {}), ...(clip.volume !== undefined ? { volume: clip.volume } : {}),
+        ...(clip.fadeIn ? { fadeIn: clip.fadeIn } : {}), ...(clip.fadeOut ? { fadeOut: clip.fadeOut } : {}) };
+      const muted = state.clips.map((entry) => {
+        if (entry.id !== clipId) return entry;
+        const { fadeIn: _in, fadeOut: _out, ...rest } = entry;
+        return { ...rest, volume: 0 };
+      });
+      return { ...state, tracks, clips: [...muted, sound] };
+    });
+    setSelectedClipId(audioId);
+    setNotice(`Áudio separado${created ? " numa trilha nova" : ""}: agora o som é um clipe próprio e o vídeo ficou mudo. Ctrl+Z desfaz.`);
   }
 
   /** Velocidade de um vídeo ou GIF (o mesmo trecho da mídia fica mais curto ou mais longo). */
@@ -1703,7 +1733,7 @@ export default function App() {
           ...(Number.isFinite(volume) && volume >= 0 && volume < 1 ? { volume } : {}),
           ...(Number.isFinite(fadeIn) && fadeIn > 0 ? { fadeIn } : {}),
           ...(Number.isFinite(fadeOut) && fadeOut > 0 ? { fadeOut } : {}),
-          ...(clip.fit === "cover" ? { fit: "cover" as const } : {}),
+          ...(isValidFit(clip.fit) && clip.fit !== "contain" ? { fit: clip.fit } : {}),
           ...(validMotion(clip.motion) ? { motion: validMotion(clip.motion)! } : {}),
           ...(validAnimation(clip.animIn) ? { animIn: validAnimation(clip.animIn)! } : {}),
           ...(validAnimation(clip.animOut) ? { animOut: validAnimation(clip.animOut)! } : {}),
@@ -2120,6 +2150,7 @@ export default function App() {
             onSetTrackHeight={setTrackHeight}
             onSetClipSpeed={setClipSpeed}
             onOpenCrop={(clipId) => void openCropEditor(clipId)}
+            onDetachAudio={detachAudio}
             onRecord={() => { setPlaying(false); setRecordOpen(true); }}
             onRippleTrim={rippleTrimClip}
             onPlayheadChange={movePlayhead}

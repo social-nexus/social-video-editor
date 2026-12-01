@@ -132,16 +132,20 @@ pub fn probe_media(ffmpeg: String, paths: Vec<String>) -> Vec<ProbeInfo> {
             .output();
         match output {
             Ok(out) => {
-                let text = String::from_utf8_lossy(&out.stdout);
-                ProbeInfo {
-                    has_video: text.lines().any(|l| l.trim() == "video"),
-                    has_audio: text.lines().any(|l| l.trim() == "audio"),
-                }
+                let info = parse_stream_types(&String::from_utf8_lossy(&out.stdout));
+                // ffprobe não leu nada (erro): supõe imagem e som, como sem ffprobe.
+                if !info.has_video && !info.has_audio { ProbeInfo { has_video: true, has_audio: true } } else { info }
             }
             // Sem ffprobe: supõe que há imagem e som (o ffmpeg avisa se não houver).
             Err(_) => ProbeInfo { has_video: true, has_audio: true },
         }
     }).collect()
+}
+
+/// Lê a saída do ffprobe (um tipo por linha). Alguns arquivos saem com vírgula no fim ("video,"): vale o 1º campo.
+fn parse_stream_types(text: &str) -> ProbeInfo {
+    let kinds: Vec<&str> = text.lines().filter_map(|line| line.split(',').next()).map(str::trim).collect();
+    ProbeInfo { has_video: kinds.contains(&"video"), has_audio: kinds.contains(&"audio") }
 }
 
 fn same_file(a: &str, b: &str) -> bool {
@@ -306,6 +310,14 @@ pub async fn media_frame(ffmpeg: Option<String>, path: String, seconds: f64) -> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stream_types_ignore_trailing_commas() {
+        let info = super::parse_stream_types("video,\r\naudio\r\n");
+        assert!(info.has_video && info.has_audio);
+        let audio_only = super::parse_stream_types("audio\n");
+        assert!(!audio_only.has_video && audio_only.has_audio);
+    }
+
     #[test]
     fn base64_matches_rfc4648() {
         assert_eq!(super::base64(b""), "");
