@@ -15,6 +15,8 @@ import { DEFAULT_CAPTION_STYLE } from "./types";
 import { formatSeconds, formatTimecode, roundTime } from "./lib/time";
 import { appSettings } from "./lib/settings";
 import { fileNameOf, formatSize, kindFromFileName, kindOfFile, MEDIA_EXTENSIONS, probeMediaDuration } from "./lib/media";
+import SilenceDialog, { type SilenceCut } from "./components/SilenceDialog";
+import { applyCuts, linkedClips, timeAfterCuts } from "./lib/silence";
 import { groupClips, nudgeRoom, pasteCopies, placeClips, regroupAfterSplit, removeClips, renewGroups, ungroupClips } from "./lib/selection";
 import { clipEnd, sourceDurationOf, splitClip, rippleFollowers, shiftClips , changeClipSpeed, clipSpeed } from "./lib/timeline";
 import { clampFade, formatPercent } from "./lib/audio";
@@ -1477,6 +1479,32 @@ export default function App() {
     editTimeline((state) => ({ ...state, tracks: state.tracks.map((track) => track.id === trackId ? { ...track, [flag]: !track[flag] } : track) }));
   }
 
+  // ---- Cortar silêncio -----------------------------------------------------------
+  const [silenceClipId, setSilenceClipId] = useState<string | null>(null);
+  const silenceClip = clips.find((clip) => clip.id === silenceClipId) ?? null;
+  const silenceItem = silenceClip ? mediaOf(silenceClip.mediaId) : undefined;
+
+  function openSilence(clipId: string) {
+    const clip = timelineRef.current.clips.find((entry) => entry.id === clipId);
+    if (!clip || isLocked(clip.trackId)) return;
+    if (mediaOf(clip.mediaId)?.missing) { setNotice("A mídia deste clipe não foi encontrada. Use Relinkar na biblioteca."); return; }
+    setPlaying(false);
+    setSilenceClipId(clipId);
+  }
+
+  /** Tira as pausas (um só passo de desfazer). */
+  function cutSilence({ cuts, allTracks, follow }: SilenceCut) {
+    const source = silenceClip;
+    setSilenceClipId(null);
+    if (!source) return;
+    const before = timelineRef.current;
+    const trackIds = new Set((allTracks ? before.tracks.map((track) => track.id) : linkedClips(source, before.clips).map((clip) => clip.trackId)).filter((id) => !isLocked(id)));
+    editTimeline((state) => applyCuts(state, cuts, trackIds, { hasSource, follow }));
+    setSelection([]);
+    movePlayhead(timeAfterCuts(playheadRef.current, cuts));
+    setNotice(`${cuts.length} pausa(s) cortada(s). Ctrl+Z desfaz tudo de uma vez.`);
+  }
+
   // ---- Marcadores ----------------------------------------------------------------
   function editMarkers(updater: (current: Marker[]) => Marker[], mergeKey?: string) {
     editTimeline((state) => ({ ...state, markers: updater(state.markers ?? []) }), mergeKey);
@@ -1649,7 +1677,7 @@ export default function App() {
 
   // ---- Atalhos de teclado --------------------------------------------------------
   function handleShortcut(event: KeyboardEvent) {
-    if (assemblyOpen || exportOpen || unsaved || settingsOpen) return;
+    if (assemblyOpen || exportOpen || unsaved || settingsOpen || silenceClipId) return;
     const ctrl = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
     // Atalhos de arquivo: valem também com o cursor num campo de texto.
@@ -2337,6 +2365,7 @@ export default function App() {
             onSetClipSpeed={setClipSpeed}
             onOpenCrop={(clipId) => void openCropEditor(clipId)}
             onDetachAudio={detachAudio}
+            onCutSilence={openSilence}
             onRecord={() => { setPlaying(false); setRecordOpen(true); }}
             onRippleTrim={rippleTrimClip}
             onPlayheadChange={movePlayhead}
@@ -2368,6 +2397,7 @@ export default function App() {
       {cropTarget && <div className="modal-backdrop crop-backdrop"><div className="crop-modal">
         <CropEditor target={cropTarget} onCancel={() => setCropTarget(null)} onApply={(crop) => { applyCrop(cropTarget.clipId, crop); setCropTarget(null); }} />
       </div></div>}
+      {silenceClip && silenceItem && <SilenceDialog clip={silenceClip} item={silenceItem} state={timeline} onApply={cutSilence} onClose={() => setSilenceClipId(null)} />}
       {recordOpen && <RecordPanel onBegin={beginRecording} onFinish={finishRecording} onAbort={abortRecording} onClose={() => setRecordOpen(false)} />}
       {exportOpen && <ExportDialog state={timeline} media={media} captionStyle={captionStyle} ratio={ratio} projectName={projectName}
         onClose={() => setExportOpen(false)} onNotice={setNotice} />}

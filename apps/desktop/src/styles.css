@@ -543,3 +543,27 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .crop-actions { display: flex; gap: 8px; margin-left: auto; }
 
 .clip-edit-controls .button svg { flex: none; }
+.silence-modal { width: min(920px, 100%); }
+.silence-message { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 160px; margin: 0; padding: 0 20px; font-size: 12px; color: #a1a1aa; }
+.silence-body { display: flex; flex-direction: column; gap: 14px; padding: 14px 18px 2px; min-height: 0; overflow-y: auto; }
+.silence-view { overflow-x: auto; overflow-y: hidden; flex: none; border: 1px solid #30303a; border-radius: 8px; background: #101015; }
+.silence-view > div { position: relative; height: 150px; }
+.silence-view canvas { position: sticky; left: 0; display: block; cursor: pointer; }
+.silence-head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--orange); pointer-events: none; }
+.silence-tools { display: flex; align-items: center; gap: 12px; font-size: 11px; color: #a1a1aa; }
+.silence-tools label { display: flex; align-items: center; gap: 6px; }
+.silence-tools input { width: 90px; accent-color: var(--pink); }
+.silence-legend { margin-left: auto; }
+.silence-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 3px -1px 6px; }
+.silence-legend i.cut { background: #ef444488; }
+.silence-legend i.kept { background: #a1a1aa55; }
+.silence-sliders { display: grid; grid-template-columns: 1fr auto; gap: 8px 14px; align-items: center; }
+.silence-slider { display: grid; grid-template-columns: 130px 1fr 56px; align-items: center; gap: 10px; font-size: 11px; color: #d4d4d8; }
+.silence-slider input { accent-color: var(--pink); width: 100%; }
+.silence-slider b { text-align: right; font-size: 11px; }
+.silence-sliders .silence-slider:nth-child(n+3) { grid-column: 1; }
+.silence-scope { display: flex; flex-direction: column; gap: 8px; font-size: 11px; color: #d4d4d8; }
+.silence-scope label { display: flex; gap: 8px; align-items: flex-start; }
+.silence-scope input { accent-color: var(--pink); margin-top: 1px; }
+.silence-scope small { display: block; color: #858591; font-size: 10px; margin-top: 2px; }
+.silence-warning { margin: 0; color: #fbbf24; }

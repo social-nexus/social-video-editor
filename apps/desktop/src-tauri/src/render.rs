@@ -82,7 +82,7 @@ pub fn command(program: &str) -> Command {
     cmd
 }
 
-fn program_or_default(path: Option<String>) -> String {
+pub fn program_or_default(path: Option<String>) -> String {
     path.filter(|p| !p.trim().is_empty()).unwrap_or_else(|| "ffmpeg".into())
 }
 

@@ -13,6 +13,7 @@ import { cropFilter, isFullCrop } from "./crop";
 import { lutFilters } from "./lut";
 import { edgeFilter, type MatteInfo } from "./matteCore";
 import { blendFilters } from "./blend";
+import { joinRuns, sumExpr } from "./runs";
 import { backdropFilters, blurFilters, blurSigma } from "./blur";
 
 /** Qualidade da exportação (CRF do x264: menor = melhor e maior). */
@@ -154,7 +155,9 @@ export function buildRenderPlan(
   const voice = ducking ? voiceRanges(state.clips.filter((clip) => clip.start < total), ducking.voiceTracks, ducking.ducking.fade) : [];
 
   let textLayers = 0;
-  clips.forEach((source) => {
+  // Pedaços vizinhos do mesmo arquivo saem de uma leitura só (abrir um por pedaço esgota a memória).
+  const canJoin = (clip: TimelineClip) => ["video", "audio"].includes(mediaById.get(clip.mediaId)?.kind ?? "");
+  joinRuns(clips, state.clips, canJoin).forEach(({ clip: source, pieces }) => {
     const track = trackById.get(source.trackId);
     // Texto: a "mídia" é o PNG desenhado pelo editor (sem ele, ainda não foi preparado: fica de fora).
     const textRender = source.text ? texts.get(source.id) : undefined;
@@ -186,7 +189,7 @@ export function buildRenderPlan(
     if (textRender?.rate) inputs.push("-framerate", num(textRender.rate), "-start_number", "0", "-i", item.path);
     else if (item.kind === "image" && isGif(item.path)) inputs.push("-stream_loop", "-1", "-t", num(visible * speed + 0.1), "-i", item.path);
     else if (item.kind === "image") inputs.push("-loop", "1", "-framerate", String(fps), "-t", num(visible), "-i", item.path);
-    else inputs.push("-ss", num(clip.inPoint), "-t", num(visible * speed + 0.5), "-i", item.path);
+    else inputs.push("-ss", num(clip.inPoint), "-t", num((pieces ? pieces[pieces.length - 1].to : visible * speed) + 0.5), "-i", item.path);
 
     // Recorte da IA: mais uma entrada, lida nos mesmos tempos da mídia.
     const matte = showsImage && clip.matte && !source.text ? mattes.get(clip.id) : undefined;
@@ -207,6 +210,11 @@ export function buildRenderPlan(
         ? `trim=duration=${num(visible * speed)},setpts=(PTS-STARTPTS)/${num(speed)}`
         : item.kind === "image"
         ? `trim=duration=${num(visible)},setpts=PTS-STARTPTS`
+        // Vários pedaços: fica só o que está neles, e cada um anda para trás o que foi pulado até ali.
+        : pieces
+        ? `select='${sumExpr(pieces.map(({ from, to }) => `gte(t,${num(from - 0.001)})*lt(t,${num(to - 0.001)})`))}',`
+          + `setpts='(PTS-(${sumExpr(pieces.slice(1).map(({ from }, i) => `${num(from - pieces[i].to)}*gte(T,${num(from - 0.001)})`))})/TB)/${num(speed)}',`
+          + `fps=${fps}:start_time=0,tpad=stop_mode=clone:stop_duration=0.2,trim=duration=${num(visible)}`
         : `trim=duration=${num(visible * speed)},setpts=(PTS-STARTPTS)/${num(speed)}`;
       // Vídeo que acaba antes do fim da transição: segura o último quadro.
       const hold = extension > 0 && item.kind !== "image" ? `,tpad=stop_mode=clone:stop_duration=${num(extension)},trim=duration=${num(visible)}` : "";
@@ -327,7 +335,7 @@ export function buildRenderPlan(
     if (hasSound) {
       const gain = clipVolume(clip) * trackVolume(track);
       const fades = effectiveFades({ ...clip, duration: length });
-      const filters = [`atrim=duration=${num(length * speed)}`, "asetpts=PTS-STARTPTS", ...tempoChain(speed),
+      const filters = [...(pieces ? [] : [`atrim=duration=${num(length * speed)}`, "asetpts=PTS-STARTPTS"]), ...tempoChain(speed),
         "aresample=48000", "aformat=channel_layouts=stereo"];
       if (Math.abs(gain - 1) > 1e-6) filters.push(`volume=${num(gain)}`);
       if (fades.fadeIn > 0) filters.push(`afade=t=in:st=0:d=${num(fades.fadeIn)}`);
@@ -337,7 +345,13 @@ export function buildRenderPlan(
       // Abaixa sob a voz (ducking): só nas trilhas que não são de voz; t = tempo da timeline.
       if (ducking && !ducking.voiceTracks.has(clip.trackId) && voice.length) filters.push(`volume=eval=frame:volume='${duckGainExpr(voice, ducking.ducking)}'`);
       const label = `a${audioLabels.length}`;
-      chains.push(`[${index}:a]${filters.join(",")}[${label}]`);
+      if (pieces) {
+        const part = (i: number) => `${label}p${i}`;
+        chains.push(`[${index}:a]asplit=${pieces.length}${pieces.map((_, i) => `[${part(i)}]`).join("")}`,
+          ...pieces.map(({ from, to }, i) => `[${part(i)}]atrim=start=${num(from)}:end=${num(to)},asetpts=PTS-STARTPTS[${part(i)}t]`),
+          `${pieces.map((_, i) => `[${part(i)}t]`).join("")}concat=n=${pieces.length}:v=0:a=1[${label}j]`);
+      }
+      chains.push(`[${pieces ? `${label}j` : `${index}:a`}]${filters.join(",")}[${label}]`);
       audioLabels.push(label);
     }
   });

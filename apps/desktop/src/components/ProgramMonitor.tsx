@@ -4,6 +4,7 @@ import { MonitorPlay } from "lucide-react";
 import { Fragment } from "react";
 import type { ClipPlacement, MediaItem, TimelineClip, Track } from "../types";
 import { clipsAt } from "../lib/tracks";
+import { runIds } from "../lib/runs";
 import { clipSpeed } from "../lib/timeline";
 import { activeDucking, clipGainAt, duckGainAt, trackAudible, trackVolume, voiceRanges } from "../lib/audio";
 import { clipFrameAt, DEFAULT_FIT, frameTransform } from "../lib/effects";
@@ -53,12 +54,16 @@ type SyncedMediaProps = {
 /** Um <video>/<audio> que segue o playhead da timeline (respeitando o ponto de entrada do clipe). */
 function SyncedMedia({ kind, url, clip, playhead, playing, muted, volume, visible, style, onAspect, onElement, crossOrigin }: SyncedMediaProps) {
   const ref = useRef<HTMLVideoElement & HTMLAudioElement>(null);
+  const lastClip = useRef(clip.id);
   const speed = clipSpeed(clip);
   const expected = Math.max(0, clip.inPoint + (playhead - clip.start) * speed);
 
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
+    // Passou para o próximo pedaço da mesma mídia: vai direto para o ponto dele, por menor que seja o salto.
+    const jumped = lastClip.current !== clip.id;
+    lastClip.current = clip.id;
     element.muted = muted;
     const level = Math.min(1, Math.max(0, volume));
     if (Math.abs(element.volume - level) > 0.001) element.volume = level;
@@ -71,7 +76,7 @@ function SyncedMedia({ kind, url, clip, playhead, playing, muted, volume, visibl
     if (element.paused) {
       element.currentTime = expected;
       element.play().catch(() => undefined);
-    } else if (Math.abs(element.currentTime - expected) > PLAYING_TOLERANCE) {
+    } else if (Math.abs(element.currentTime - expected) > (jumped ? 0.03 : PLAYING_TOLERANCE)) {
       element.currentTime = expected;
     }
   });
@@ -345,6 +350,9 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
     setAspects((current) => Math.abs((current.get(mediaId) ?? 0) - aspect) < 1e-6 ? current : new Map(current).set(mediaId, aspect));
 
   const active = clipsAt(clips, playhead);
+  // Pedaços colados da mesma mídia usam o mesmo elemento (sem piscar no corte).
+  const runs = useMemo(() => runIds(clips), [clips]);
+  const runOf = (clip: TimelineClip) => runs.get(clip.id) ?? clip.id;
   // Mixagem: solo/mudo e a música abaixando sob a voz (mesma conta da exportação).
   const ducking = useMemo(() => activeDucking(tracks), [tracks]);
   const voice = useMemo(() => ducking ? voiceRanges(clips, ducking.voiceTracks, ducking.ducking.fade) : [], [clips, ducking]);
@@ -636,8 +644,8 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
           : <>
               <SyncedMedia key={keyedUrl ? "keyed" : "plain"} kind="video" url={keyedUrl ?? item.url} clip={clip} playhead={playhead} playing={playing}
                 muted={silent || !audible(track) || Boolean(outgoing)} volume={gainOf(clip)} visible={!keyedUrl} style={style}
-                onAspect={(aspect) => rememberAspect(item.id, aspect)} onElement={(video) => setSource(clip.id, video)} />
-              {keyedUrl && <EffectCanvas source={sources.get(clip.id) ?? null} {...effects} matte={matteFor(clip)} edge={clip.matte?.edge} style={style} />}
+                onAspect={(aspect) => rememberAspect(item.id, aspect)} onElement={(video) => setSource(runOf(clip), video)} />
+              {keyedUrl && <EffectCanvas source={sources.get(runOf(clip)) ?? null} {...effects} matte={matteFor(clip)} edge={clip.matte?.edge} style={style} />}
             </>}
       </div>;
       // O fundo ocupa o quadro e só acompanha a transição; a transparência vale para o conjunto (fundo + mídia).
@@ -645,14 +653,14 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
         transform: motion ? motionTransform(motion) : undefined, filter: pixelPx(pixel) ? `url(#px-${clip.id})` : undefined,
       }}>{content}</WithBackdrop> : content;
       // Cortina: recorta o clipe novo no quadro (fora da posição dele); Escurecer: véu preto por cima.
-      return <Fragment key={clip.id}>
+      return <Fragment key={runOf(clip)}>
         {masked ? <div className="preview-transition-clip" style={{ ...transitionMask(incoming!), ...blend }}>{layer}</div> : layer}
         {incoming && incoming.veil > 0 && <div className="preview-transition-veil" style={{ opacity: incoming.veil }} />}
       </Fragment>;
     })}
     {sounds.map((clip) => {
       const item = playable(clip)!;
-      return <SyncedMedia key={clip.id} kind={item.kind === "audio" ? "audio" : "video"} url={item.url} clip={clip}
+      return <SyncedMedia key={runOf(clip)} kind={item.kind === "audio" ? "audio" : "video"} url={item.url} clip={clip}
         playhead={playhead} playing={playing} muted={Boolean(silent)} volume={gainOf(clip)} visible={false} />;
     })}
     {/* Editando: o que passa do quadro aparece esmaecido em volta (a máscara escurece o palco). */}

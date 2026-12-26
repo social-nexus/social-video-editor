@@ -116,6 +116,8 @@ type Props = {
   onOpenCrop: (clipId: string) => void;
   /** Separa o som do vídeo num clipe de áudio. */
   onDetachAudio: (clipId: string) => void;
+  /** Abre o corte automático de silêncio. */
+  onCutSilence: (clipId: string) => void;
   onSetTrackVolume: (trackId: string, volume: number) => void;
   onPlayheadChange: (seconds: number) => void;
   onNotice: (message: string) => void;
@@ -227,6 +229,13 @@ export default function Timeline(props: Props) {
     setFadeInDraft(selectedClip ? formatSeconds(selectedClip.fadeIn ?? 0) : "");
     setFadeOutDraft(selectedClip ? formatSeconds(selectedClip.fadeOut ?? 0) : "");
   }, [selectedClip?.id, selectedClip?.fadeIn, selectedClip?.fadeOut]);
+
+  /** Num grupo, o clipe cujo som decide os cortes: um áudio que se ouve, senão um vídeo. */
+  const groupSound = selectedGroups.size === 1 && !selectedGroups.has(null)
+    ? clips.filter((clip) => selectedSet.has(clip.id) && !trackById.get(clip.trackId)?.locked && ["audio", "video"].includes(mediaById.get(clip.mediaId)?.kind ?? ""))
+      .sort((a, b) => soundRank(a) - soundRank(b))[0] : undefined;
+  function soundRank(clip: TimelineClip) { return (clipVolume(clip) === 0 ? 2 : 0) + (mediaById.get(clip.mediaId)?.kind === "audio" ? 0 : 1); }
+  const silenceButton = (clipId: string) => <button className="button secondary compact" title="Achar as pausas sem fala e tirar da timeline, com prévia" onClick={() => props.onCutSilence(clipId)}><Scissors size={12} /> Cortar silêncio…</button>;
 
   const selectedHasSound = Boolean(selectedMedia && selectedMedia.kind !== "image");
 
@@ -737,6 +746,7 @@ export default function Timeline(props: Props) {
         <button className="button secondary compact" title="Copia para o fim das trilhas (Ctrl+D)" onClick={props.onDuplicate}><Copy size={12} /> Duplicar</button>
         {(selectedGroups.size > 1 || selectedGroups.has(null)) && <button className="button secondary compact" title="Unir num grupo: clicar em um seleciona todos (Ctrl+G)" onClick={props.onGroup}><Group size={12} /> Agrupar</button>}
         {[...selectedGroups].some(Boolean) && <button className="button secondary compact" title="Desfazer o grupo (Ctrl+Shift+G)" onClick={props.onUngroup}><Ungroup size={12} /> Desagrupar</button>}
+        {groupSound && silenceButton(groupSound.id)}
         <button className="button secondary compact" title="Remover todos os selecionados (Del)" onClick={props.onRemoveSelected}><X size={12} /> Remover</button>
       </div>}
       {selectedClip && <div className="clip-edit-controls">
@@ -781,6 +791,7 @@ export default function Timeline(props: Props) {
         <button className="button secondary compact" title="Silenciar só este clipe"
           onClick={() => props.onUpdateClipAudio(selectedClip.id, { volume: clipVolume(selectedClip) > 0 ? 0 : 1 })}>
           {clipVolume(selectedClip) > 0 ? <><VolumeX size={12} /> Mudo</> : <><Volume2 size={12} /> Som</>}</button>
+        {silenceButton(selectedClip.id)}
         <label>Fade in <input type="text" inputMode="decimal" aria-label="Fade de entrada em segundos" value={fadeInDraft}
           onChange={(event) => setFadeInDraft(event.target.value)} onBlur={() => commitFade("fadeIn")}
           onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />s</label>

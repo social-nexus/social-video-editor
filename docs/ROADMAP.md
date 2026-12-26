@@ -11,7 +11,7 @@ A ordem pode mudar conforme o uso. Cada item é testado sozinho antes do próxim
 - [x] Selecionar vários clipes: mover, apagar, copiar e duplicar juntos.
 - [x] Agrupar e desagrupar clipes.
 - [x] Marcadores na timeline, com nome e cor.
-- [ ] Corte automático de silêncio, com ajuste e prévia antes de aplicar.
+- [x] Corte automático de silêncio, com ajuste e prévia antes de aplicar.
 - [ ] Melhorar voz em um clique: redução de ruído, equalizador e compressor.
 - [ ] Exportação pela placa de vídeo, com volta automática para o processador.
 
