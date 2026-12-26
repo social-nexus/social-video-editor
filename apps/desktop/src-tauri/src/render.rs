@@ -52,7 +52,7 @@ pub struct RenderJob {
 
 /// Caminho dentro de um valor de filtro do ffmpeg entre aspas simples ('C\:/pasta/arquivo').
 fn filter_path_value(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/").replace(':', "\\:").replace('\'', "'\\''")
+    path.to_string_lossy().replace('\\', "/").replace(':', "\\:").replace('\'', "'\\\\\\''")
 }
 
 /// Pasta de fontes do sistema para o libass (no Windows o fontconfig do ffmpeg não acha as fontes).
@@ -320,6 +320,12 @@ mod tests {
         assert!(info.has_video && info.has_audio);
         let audio_only = super::parse_stream_types("audio\n");
         assert!(!audio_only.has_video && audio_only.has_audio);
+    }
+
+    #[test]
+    fn filter_paths_escape_colon_and_apostrophe() {
+        // O apóstrofo é lido duas vezes pelo ffmpeg (grafo e opção).
+        assert_eq!(super::filter_path_value(std::path::Path::new("C:\\it's\\a.ass")), r"C\:/it'\\\''s/a.ass");
     }
 
     #[test]

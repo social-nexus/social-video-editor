@@ -13,8 +13,9 @@ import { contrastFactor, isNeutralColor, svgMatrixValues } from "../lib/color";
 import { bakedScale, drawText, textBoxFraction } from "../lib/textRender";
 import { ensureFont } from "../lib/fonts";
 import { typedChars } from "../lib/text";
-import type { ClipChroma, ClipText } from "../types";
-import { applyChroma } from "../lib/chroma";
+import type { ClipText } from "../types";
+import { applyPixelEffects, type PixelEffects } from "../lib/pixelEffects";
+import { useLuts } from "../lib/lutStore";
 import { readableUrl } from "../lib/chromaSource";
 import { croppedAspect, cropViewBox } from "../lib/crop";
 import GifCanvas from "./GifCanvas";
@@ -80,11 +81,15 @@ function SyncedMedia({ kind, url, clip, playhead, playing, muted, volume, visibl
     : <audio ref={ref} src={url} preload="auto" />;
 }
 
+/** Lado maior do canvas dos efeitos: leve enquanto toca, mais nítido parado (só com LUT). */
+const EFFECT_SIZE = 720;
+const STILL_EFFECT_SIZE = 1280;
+
 /**
- * Chroma key no preview: desenha a imagem/o quadro do vídeo num canvas (tamanho natural, até 720 px)
- * e aplica a mesma conta do ffmpeg (colorkey + despill). O CSS (encaixar/preencher, movimento, cor) continua igual.
+ * Chroma key e LUT no preview: desenha a imagem/o quadro do vídeo num canvas (tamanho natural, com limite)
+ * e aplica a mesma conta do ffmpeg (colorkey + despill, lut3d). O CSS (encaixar/preencher, movimento, cor) continua igual.
  */
-function ChromaCanvas({ source: given, url, chroma, style }: { source: HTMLVideoElement | null; url?: string; chroma: ClipChroma; style: CSSProperties }) {
+function EffectCanvas({ source: given, url, chroma, lut, lutStrength, style }: { source: HTMLVideoElement | null; url?: string; style: CSSProperties } & PixelEffects) {
   const ref = useRef<HTMLCanvasElement>(null);
   // Imagem: carrega a sua própria cópia (o vídeo vem do elemento que já toca).
   const [image, setImage] = useState<HTMLImageElement | null>(null);
@@ -108,26 +113,27 @@ function ChromaCanvas({ source: given, url, chroma, style }: { source: HTMLVideo
       const w = video ? video.videoWidth : (source as HTMLImageElement).naturalWidth;
       const h = video ? video.videoHeight : (source as HTMLImageElement).naturalHeight;
       if (!canvas || !w || !h || (video && video.readyState < 2)) return;
-      const key = `${video ? video.currentTime : "img"}:${w}x${h}`;
+      const limit = lut && (!video || video.paused) ? STILL_EFFECT_SIZE : EFFECT_SIZE;
+      const key = `${video ? video.currentTime : "img"}:${w}x${h}:${limit}`;
       if (key === last) return;
       last = key;
-      const scale = Math.min(1, 720 / Math.max(w, h));
+      const scale = Math.min(1, limit / Math.max(w, h));
       const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
       if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
       if (!ctx) return;
       ctx.clearRect(0, 0, cw, ch);
       ctx.drawImage(source, 0, 0, cw, ch);
-      // Mídia sem permissão de leitura (canvas "contaminado"): mostra sem o chroma, em vez de travar.
+      // Mídia sem permissão de leitura (canvas "contaminado"): mostra sem os efeitos, em vez de travar.
       try {
         const pixels = ctx.getImageData(0, 0, cw, ch);
-        applyChroma(pixels.data, chroma);
+        applyPixelEffects(pixels.data, { chroma, lut, lutStrength });
         ctx.putImageData(pixels, 0, 0);
       } catch { /* fica a imagem original */ }
     };
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
-  }, [source, chroma]);
+  }, [source, chroma, lut, lutStrength]);
   return <canvas ref={ref} className="preview-media" style={style} />;
 }
 
@@ -258,8 +264,14 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
   }
   const layerIds = new Set(layers.map((layer) => layer.clip.id));
 
-  // Mídias com chroma key: prepara a cópia legível (no app, lida pelo Rust; ver chromaSource.ts).
-  const keyedItems = clips.filter((clip) => clip.chroma && !clip.text).map((clip) => mediaById.get(clip.mediaId))
+  // LUTs dos clipes (o arquivo é lido uma vez; enquanto não abre, a mídia aparece sem ele).
+  const luts = useLuts(clips);
+  const lutOf = (clip: TimelineClip) => clip.lut && !clip.text && clip.lut.strength > 0 ? luts.get(clip.lut.path) : undefined;
+
+  // Mídias com chroma key ou LUT: prepara a cópia legível (no app, lida pelo Rust; ver chromaSource.ts).
+  // LUT costuma estar em todos os clipes: só lê os que estão perto do playhead.
+  const nearPlayhead = (clip: TimelineClip) => clip.start < playhead + 10 && clip.start + clip.duration > playhead - 2;
+  const keyedItems = clips.filter((clip) => !clip.text && (clip.chroma || (lutOf(clip) && nearPlayhead(clip)))).map((clip) => mediaById.get(clip.mediaId))
     .filter((item): item is MediaItem => Boolean(item && !item.missing && item.url));
   const keyedKey = keyedItems.map((item) => item.id).join("|");
   useEffect(() => {
@@ -267,7 +279,7 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
     for (const item of keyedItems) {
       if (readable.has(item.id)) continue;
       readableUrl(item).then((url) => { if (alive) setReadable((current) => current.has(item.id) ? current : new Map(current).set(item.id, url)); })
-        .catch((error) => console.warn("chroma key: não foi possível ler a mídia", error));
+        .catch((error) => console.warn("efeitos: não foi possível ler a mídia", error));
     }
     return () => { alive = false; };
   }, [keyedKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -466,24 +478,26 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
       const placement = placementOf(clip);
       const baked = clip.text && frame.width ? bakedScale(clip.text, placement.scale, frame.width, frame.height) : 1;
       const layerPlacement = baked !== 1 ? { ...placement, scale: placement.scale / baked } : clip.placement;
-      // Chroma key: só depois que a cópia legível da mídia estiver pronta (até lá, mostra a original).
-      const keyedUrl = clip.chroma && !clip.text ? readable.get(item.id) ?? null : null;
+      // Chroma key e LUT: só depois que a cópia legível da mídia estiver pronta (até lá, mostra a original).
+      const effects: PixelEffects = { chroma: clip.text ? undefined : clip.chroma, lut: lutOf(clip), lutStrength: clip.lut?.strength };
+      const isGif = isGifItem(item);
+      const keyedUrl = !isGif && (effects.chroma || effects.lut) ? readable.get(item.id) ?? null : null;
       const layer = <div className="preview-layer" style={{ transform: placementTransform(layerPlacement) }}>
         {clip.text
           ? (frame.width > 0 && <TextCanvas text={clip.text} frame={frame} scale={baked} chars={typedChars(clip.text, playhead - clip.start)} style={style} />)
           : item.kind === "image"
           ? <>
-              {isGifItem(item) && !keyedUrl
-                ? <GifCanvas item={item} elapsed={playhead - clip.start} speed={clipSpeed(clip)} style={style} onAspect={(aspect) => rememberAspect(item.id, aspect)} />
+              {isGif
+                ? <GifCanvas item={item} elapsed={playhead - clip.start} speed={clipSpeed(clip)} style={style} {...effects} onAspect={(aspect) => rememberAspect(item.id, aspect)} />
                 : <img className={keyedUrl ? "hidden-media" : "preview-media"} style={style} src={item.url} alt="" draggable={false}
                 onLoad={(event) => { const img = event.currentTarget; if (img.naturalWidth && img.naturalHeight) rememberAspect(item.id, img.naturalWidth / img.naturalHeight); }} />}
-              {keyedUrl && <ChromaCanvas url={keyedUrl} source={null} chroma={clip.chroma!} style={style} />}
+              {keyedUrl && <EffectCanvas url={keyedUrl} source={null} {...effects} style={style} />}
             </>
           : <>
               <SyncedMedia key={keyedUrl ? "keyed" : "plain"} kind="video" url={keyedUrl ?? item.url} clip={clip} playhead={playhead} playing={playing}
                 muted={silent || !audible(track) || Boolean(outgoing)} volume={gainOf(clip)} visible={!keyedUrl} style={style}
                 onAspect={(aspect) => rememberAspect(item.id, aspect)} onElement={(video) => setSource(clip.id, video)} />
-              {keyedUrl && <ChromaCanvas source={sources.get(clip.id) ?? null} chroma={clip.chroma!} style={style} />}
+              {keyedUrl && <EffectCanvas source={sources.get(clip.id) ?? null} {...effects} style={style} />}
             </>}
       </div>;
       // Cortina: recorta o clipe novo no quadro (fora da posição dele); Escurecer: véu preto por cima.

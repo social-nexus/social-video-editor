@@ -68,6 +68,8 @@ export type TimelineClip = {
   transition?: ClipTransition;
   /** Correção de cor. Ausente = cores originais. */
   color?: ClipColor;
+  /** LUT de cor (.cube), aplicado antes da correção de cor. Ausente = nenhum. */
+  lut?: ClipLut;
   /** Efeito contínuo (repete enquanto o clipe está na tela). Ausente = nenhum. */
   loop?: ClipLoop;
   /** Corte: o pedaço da mídia que aparece (frações da mídia). Ausente = inteira. */
@@ -80,6 +82,9 @@ export type TimelineClip = {
 
 /** Corte de um clipe: canto de cima à esquerda (x, y) e tamanho (w, h), em frações da mídia original. */
 export type ClipCrop = { x: number; y: number; w: number; h: number };
+
+/** LUT: arquivo .cube (o projeto guarda o caminho), nome mostrado e intensidade (0–1). */
+export type ClipLut = { path: string; name: string; strength: number };
 
 /** Chroma key: cor-chave, alcance (0–1), suavidade da borda (0–1) e quanto tirar do reflexo (0–1). */
 export type ClipChroma = { color: string; similarity: number; blend: number; spill: number };

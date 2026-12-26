@@ -54,7 +54,7 @@ Cada etapa deverá produzir algo testável antes de avançar.
 - [x] Correção de cor e fundo verde (chroma key).
 - [x] Corte, esticar e velocidade.
 - [ ] Keyframes.
-- [ ] LUT `.cube`.
+- [x] LUT `.cube`.
 - [ ] Desfoque.
 - [ ] Modos de mesclagem.
 - [ ] Remoção de fundo com IA.

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import type { MediaItem } from "../types";
 import { readableUrl } from "../lib/chromaSource";
+import { applyPixelEffects, type PixelEffects } from "../lib/pixelEffects";
 
 type Frames = { frames: ImageBitmap[]; times: number[]; total: number; width: number; height: number };
 const cache = new Map<string, Promise<Frames | null>>();
@@ -41,9 +42,9 @@ function decodeGif(item: MediaItem): Promise<Frames | null> {
  * começa do primeiro quadro no início do clipe e repete, como na exportação.
  * Sem suporte a decodificar GIF, usa o <img> normal.
  */
-export default function GifCanvas({ item, elapsed, speed, style, onAspect }: {
+export default function GifCanvas({ item, elapsed, speed, style, onAspect, chroma, lut, lutStrength }: {
   item: MediaItem; elapsed: number; speed: number; style: CSSProperties; onAspect?: (aspect: number) => void;
-}) {
+} & PixelEffects) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [gif, setGif] = useState<Frames | null | undefined>(undefined);
   useEffect(() => {
@@ -66,7 +67,11 @@ export default function GifCanvas({ item, elapsed, speed, style, onAspect }: {
     if (!ctx) return;
     ctx.clearRect(0, 0, gif.width, gif.height);
     ctx.drawImage(gif.frames[index], 0, 0);
-  }, [gif, index]);
+    if (!chroma && !lut) return;
+    const pixels = ctx.getImageData(0, 0, gif.width, gif.height);
+    applyPixelEffects(pixels.data, { chroma, lut, lutStrength });
+    ctx.putImageData(pixels, 0, 0);
+  }, [gif, index, chroma, lut, lutStrength]);
 
   if (gif === null) return <img className="preview-media" style={style} src={item.url} alt="" draggable={false} />;
   return <canvas ref={ref} className="preview-media" style={style} />;

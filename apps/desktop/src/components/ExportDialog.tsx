@@ -13,6 +13,7 @@ import {
   type ProbeInfo, type RenderSettings,
 } from "../lib/render";
 import { formatTimecode } from "../lib/time";
+import { prepareLuts } from "../lib/lutStore";
 
 type Props = {
   state: TimelineState;
@@ -130,7 +131,9 @@ export default function ExportDialog({ state, media, captionStyle, ratio, projec
         const data = fontFile ? await fetch(`/fonts/${fontFile}`).then((response) => response.arrayBuffer()).then(toBase64) : undefined;
         captionFont = await invoke<CaptionFontInfo>("caption_font", { family: captionsForExport.font, data });
       }
-      const plan = buildRenderPlan(state, media, probes, settings, duration, captionsForExport, texts, captionFont);
+      // LUTs: depois dos textos, que limpam a pasta temporária.
+      const luts = await prepareLuts(state);
+      const plan = buildRenderPlan(state, media, probes, settings, duration, captionsForExport, texts, captionFont, luts);
       outputRef.current = target;
       setPhase({ kind: "rendering", done: 0, startedAt: Date.now() });
       await invoke("start_render", { job: { ffmpeg: ffmpeg.path, inputs: plan.inputs, filter: plan.filter, outputArgs: plan.outputArgs, output: target, sources: plan.sources, ass: plan.ass, bundledCaptionFont: Boolean(fontFile) } });

@@ -421,6 +421,7 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .record-live i { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 4px #ef444433; animation: rec-blink 1s infinite; }
 @keyframes rec-blink { 50% { opacity: .35; } }
 .chroma-title { margin-top: 14px; }
+.lut-broken { margin: 2px 0 6px; font-size: 9.5px; line-height: 1.5; color: #fca5a5; }
 
 /* Mini-abas: nunca encolhem (a linha tem rolagem lateral, então sem isso o conteúdo alto a espremia até sumir). */
 .props-tabs { flex: none; }

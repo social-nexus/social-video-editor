@@ -10,6 +10,7 @@ import { colorFilters, isNeutralColor } from "./color";
 import { loopFades } from "./loops";
 import { chromaFilters } from "./chroma";
 import { cropFilter, isFullCrop } from "./crop";
+import { lutFilters } from "./lut";
 
 /** Qualidade da exportação (CRF do x264: menor = melhor e maior). */
 export const QUALITY_PRESETS = [
@@ -118,6 +119,8 @@ function fitFilter(clip: TimelineClip, width: number, height: number) {
 export function buildRenderPlan(
   state: TimelineState, media: MediaItem[], probes: Map<string, ProbeInfo>, settings: RenderSettings, duration: number,
   captionStyle: CaptionStyle | null = null, texts: Map<string, TextRender> = new Map(), captionFont: CaptionFontInfo | null = null,
+  /** Arquivo .cube já preparado de cada clipe com LUT (por id do clipe). */
+  luts: Map<string, string> = new Map(),
 ): RenderPlan {
   const { width, height, fps } = settings;
   const mediaById = new Map(media.map((item) => [item.id, item]));
@@ -197,6 +200,8 @@ export function buildRenderPlan(
       // Corte (pedaço da mídia) primeiro, como no preview.
       const cropped = !source.text && !isFullCrop(clip.crop) ? `,${cropFilter(clip.crop!)}` : "";
       const keyed = clip.chroma && !source.text ? `,${chromaFilters(clip.chroma).join(",")}` : "";
+      // LUT entre o chroma key e a correção de cor, como no preview.
+      const graded = luts.has(clip.id) && !source.text ? `,${lutFilters(luts.get(clip.id)!).join(",")}` : "";
       // Pixelar (transição): na entrada deste clipe e/ou na saída para o próximo.
       const incomingTransition = effectiveTransition(clip, state.clips)?.transition;
       const outgoingTr = extension > 0 ? outgoingTransition(clip, state.clips) : null;
@@ -204,7 +209,7 @@ export function buildRenderPlan(
       if (incomingTransition?.type === "pixelate") pixelTerms.push(pixelBlockExprs(`clip(t/${num(incomingTransition.duration)},0,1)`).in);
       if (outgoingTr?.type === "pixelate") pixelTerms.push(pixelBlockExprs(`clip((t-${num(length)})/${num(outgoingTr.duration)},0,1)`).out);
       const pixelate = pixelTerms.length ? `,${pixelateFilters(pixelTerms.join("+"), width, height).join(",")}` : "";
-      const prepared = `[${index}:v]${timing},fps=${fps}${hold}${cropped}${keyed}${color},${fitFilter(clip, width, height)}${pixelate},setsar=1`;
+      const prepared = `[${index}:v]${timing},fps=${fps}${hold}${cropped}${keyed}${graded}${color},${fitFilter(clip, width, height)}${pixelate},setsar=1`;
       // Posição/tamanho/rotação (edição no preview): por último, por fora do movimento.
       const placed = isIdentity(clip.placement) ? { filters: [], x: "0", y: "0" } : placementFilters(clip.placement!, width, height);
       if (!placed) return; // ficou toda fora do quadro

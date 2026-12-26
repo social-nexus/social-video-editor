@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { cleanPlacement, isIdentity, placementOf } from "../lib/placement";
 import { appSettings } from "../lib/settings";
 import { makeTransition, MAX_TRANSITION_DURATION, MIN_TRANSITION_DURATION, TRANSITION_TYPES } from "../lib/transitions";
 import { Clapperboard, Crop, Move, Palette, Shuffle, Sparkles } from "lucide-react";
 import { cleanColor, COLOR_FIELDS, COLOR_PRESETS, isNeutralColor, matchingColorPreset, NEUTRAL_COLOR } from "../lib/color";
-import type { ClipChroma, ClipCrop, ClipLoop, LoopType } from "../types";
+import type { ClipChroma, ClipCrop, ClipLoop, ClipLut, LoopType } from "../types";
+import { cleanStrength } from "../lib/lut";
+import { forgetLut, loadLut, pickLut, recentLuts } from "../lib/lutStore";
 import { CHROMA_SWATCHES, cleanChroma, DEFAULT_CHROMA } from "../lib/chroma";
 import { detectFromPixels, framePixels, mediaFrame, pickColor } from "../lib/chromaSource";
 import type { MediaItem } from "../types";
@@ -14,7 +16,7 @@ import type { AnimationType, ClipAnimation, ClipColor, ClipFit, ClipMotion, Moti
 import { ANIMATION_TYPES, DEFAULT_ANIMATION_DURATION, effectiveAnimations, makeAnimation, MAX_ANIMATION_DURATION, MIN_ANIMATION_DURATION } from "../lib/animations";
 import { DEFAULT_FIT, DEFAULT_INTENSITY, makeMotion, MOTION_PRESETS } from "../lib/effects";
 
-export type EffectsChange = { crop?: ClipCrop | null; chroma?: ClipChroma | null; loop?: ClipLoop | null; motion?: ClipMotion | null; fit?: ClipFit; animIn?: ClipAnimation | null; animOut?: ClipAnimation | null; placement?: ClipPlacement | null; transition?: ClipTransition | null; color?: ClipColor | null };
+export type EffectsChange = { lut?: ClipLut | null; crop?: ClipCrop | null; chroma?: ClipChroma | null; loop?: ClipLoop | null; motion?: ClipMotion | null; fit?: ClipFit; animIn?: ClipAnimation | null; animOut?: ClipAnimation | null; placement?: ClipPlacement | null; transition?: ClipTransition | null; color?: ClipColor | null };
 export type ApplyAllOptions = { choice: MotionPreset | "alternate"; intensity: number; smooth: boolean; fit: ClipFit | null };
 /** Qual parte do clipe o painel mostra (cada uma é uma mini-aba em Propriedades). */
 export type EffectsSection = "frame" | "color" | "animation" | "transition";
@@ -37,6 +39,7 @@ type Props = {
   /** Quantos clipes de imagem/vídeo há nas trilhas destravadas. */
   visualClipCount: number;
   onApplyColorAll: (color: ClipColor | null) => void;
+  onApplyLutAll: (lut: ClipLut | null) => void;
   /** Mídia do clipe (para achar a cor do fundo do chroma key). */
   media: MediaItem | null;
   onNotice: (message: string) => void;
@@ -116,6 +119,10 @@ export default function EffectsPanel(props: Props) {
     <div className="tools-title"><Palette size={15} /> Cor</div>
     <fieldset disabled={locked} className="effects-fields">
       <ColorFields {...props} />
+    </fieldset>
+    <div className="tools-title chroma-title">LUT (.cube)</div>
+    <fieldset disabled={locked || !props.media} className="effects-fields">
+      <LutFields {...props} />
     </fieldset>
     <div className="tools-title chroma-title">Fundo verde</div>
     <fieldset disabled={locked} className="effects-fields">
@@ -333,6 +340,67 @@ function ChromaFields({ clip, onChange, media, onNotice }: Props) {
           title="Tira o tom verde/azul que o fundo deixa na pessoa e nas bordas" onChange={(event) => set({ spill: Number(event.target.value) })} />
         <b>{Math.round(chroma.spill * 100)}</b></label>
     </>}
+  </>;
+}
+
+/** LUT de cor: um arquivo .cube (os usados antes ficam na lista), com intensidade. */
+function LutFields({ clip, onChange, onNotice, visualClipCount, onApplyLutAll }: Props) {
+  const lut = clip.lut;
+  const [busy, setBusy] = useState(false);
+  const [recent, setRecent] = useState(recentLuts);
+  const [broken, setBroken] = useState(false);
+  // Arquivo movido ou apagado: avisa aqui (o preview mostra a mídia sem o LUT).
+  useEffect(() => {
+    let alive = true;
+    setBroken(false);
+    if (lut) loadLut(lut.path).catch(() => { if (alive) setBroken(true); });
+    return () => { alive = false; };
+  }, [lut?.path]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function choose(path: string) {
+    if (!path) { onChange(clip.id, { lut: null }); return; }
+    const entry = recent.find((item) => item.path === path);
+    if (!entry) return;
+    try {
+      await loadLut(path);
+      onChange(clip.id, { lut: { ...entry, strength: lut?.strength ?? 1 } });
+    } catch {
+      forgetLut(path);
+      setRecent(recentLuts());
+      onNotice(`O LUT “${entry.name}” não abriu e saiu da lista. Importe o arquivo de novo.`);
+    }
+  }
+  async function importFile() {
+    setBusy(true);
+    try {
+      const picked = await pickLut();
+      if (!picked) return;
+      setRecent(recentLuts());
+      setBroken(false);
+      onChange(clip.id, { lut: { ...picked, strength: lut?.strength ?? 1 } });
+      onNotice(`LUT “${picked.name}” aplicado.`);
+    } catch (error) {
+      onNotice(`Não foi possível usar este LUT: ${error instanceof Error ? error.message : String(error)}`);
+    } finally { setBusy(false); }
+  }
+  const options = lut && !recent.some((entry) => entry.path === lut.path) ? [lut, ...recent] : recent;
+
+  return <>
+    <label className="caption-setting"><span>LUT</span>
+      <select value={lut?.path ?? ""} aria-label="LUT de cor" title={lut?.path ?? "Visual de cor pronto, de um arquivo .cube"} onChange={(event) => void choose(event.target.value)}>
+        <option value="">Nenhum</option>
+        {options.map((entry) => <option key={entry.path} value={entry.path} title={entry.path}>{entry.name}</option>)}
+      </select></label>
+    {broken && <p className="lut-broken">O arquivo deste LUT não foi encontrado. Importe de novo ou escolha “Nenhum”.</p>}
+    {lut && <label className="caption-setting"><span>Intensidade</span>
+      <input type="range" min={0} max={1} step={0.01} value={lut.strength} aria-label="Intensidade do LUT"
+        onChange={(event) => onChange(clip.id, { lut: { ...lut, strength: cleanStrength(Number(event.target.value)) } })} />
+      <b>{percent(lut.strength)}</b></label>}
+    <button type="button" className="button secondary compact full-width" disabled={busy} onClick={() => void importFile()}
+      title="Escolhe um arquivo .cube do computador">{busy ? "Lendo…" : "Importar .cube…"}</button>
+    {visualClipCount > 1 && <button type="button" className="button secondary compact full-width" onClick={() => onApplyLutAll(lut ?? null)}
+      title="Usa este LUT em todas as imagens e vídeos das trilhas destravadas. Ctrl+Z desfaz.">
+      {lut ? "Usar este LUT em todos os clipes" : "Tirar o LUT de todos os clipes"}</button>}
   </>;
 }
 
