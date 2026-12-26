@@ -72,6 +72,5 @@ Cada módulo deverá ter testes unitários. O pipeline de renderização terá t
 - Empacotamento do FFmpeg por sistema operacional.
 - Biblioteca de waveform e preview.
 - Estratégia de composição e transições.
-- Licença do aplicativo.
 - Atualização automática.
 - Formatos adicionais de exportação.

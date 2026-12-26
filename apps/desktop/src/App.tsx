@@ -1971,7 +1971,6 @@ export default function App() {
           {selected.kind !== "audio" && <button className="button secondary full overlay-add" onClick={() => addAsOverlay(selected)}
             title="Coloca no playhead, numa trilha por cima, menor e centralizada (PNG, GIF, logo, vídeo…)"><Layers size={15} /> Sobreposição no playhead</button>}
         </div> : <div className="properties-empty"><WandSparkles size={25} /><strong>Nada selecionado</strong><span>Escolha um arquivo na biblioteca para ver suas propriedades.</span></div>}
-        <div className="tools-card"><div className="tools-title"><Sparkles size={15} /> Ferramentas planejadas</div><div className="tool-row"><span>Correção de cor</span><small>Em breve</small></div><div className="tool-row"><span>Mixagem de áudio</span><small>Em breve</small></div></div>
       </>}
       {clipTab && (visualClip ? <EffectsPanel section={propsTab as EffectsSection} clip={visualClip} locked={isLocked(visualClip.trackId)}
         imageClipCount={clips.filter((clip) => mediaOf(clip.mediaId)?.kind === "image").length}

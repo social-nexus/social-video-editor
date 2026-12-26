@@ -108,7 +108,11 @@ fn parse_major(version_line: &str) -> u32 {
 pub fn ffmpeg_info(path: Option<String>) -> Result<FfmpegInfo, String> {
     let program = program_or_default(path);
     let output = command(&program).args(["-hide_banner", "-version"]).output()
-        .map_err(|_| "ffmpeg não encontrado. Instale o FFmpeg ou escolha o ffmpeg.exe.".to_string())?;
+        .map_err(|_| if cfg!(windows) {
+            "FFmpeg não encontrado. No PowerShell, rode \"winget install Gyan.FFmpeg\" e abra o editor de novo, ou escolha o ffmpeg.exe.".to_string()
+        } else {
+            "FFmpeg não encontrado. Instale o FFmpeg pelo gerenciador de pacotes do sistema e abra o editor de novo, ou escolha o arquivo do ffmpeg.".to_string()
+        })?;
     let text = String::from_utf8_lossy(&output.stdout);
     let first = text.lines().next().unwrap_or("").to_string();
     if !first.starts_with("ffmpeg version") {

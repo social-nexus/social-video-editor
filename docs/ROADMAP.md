@@ -7,67 +7,74 @@ Cada etapa deverá produzir algo testável antes de avançar.
 - [x] Criar repositório independente.
 - [x] Registrar princípios e arquitetura inicial.
 - [x] Definir módulos e escopo de alto nível.
-- [ ] Definir licença e política de terceiros.
-- [ ] Registrar decisões de empacotamento de mídia.
+- [x] Listar as licenças de terceiros ([THIRD_PARTY.md](../THIRD_PARTY.md)).
+- [x] Definir a licença do aplicativo ([LICENSE.md](../LICENSE.md)).
 
-## Etapa 1 — Protótipo desktop
+## Etapa 1 — Aplicação desktop
 
-- [ ] Criar aplicação Tauri 2 + React + TypeScript.
-- [ ] Implementar tema Social Nexus e layout principal.
-- [ ] Abrir e salvar projeto vazio.
-- [ ] Importar arquivos e obter metadados via FFprobe.
-- [ ] Testar Windows, macOS e Linux.
+- [x] Aplicação Tauri 2 + React + TypeScript.
+- [x] Tema Social Nexus, painéis redimensionáveis e tela inicial.
+- [x] Criar, abrir e salvar projetos `.sveproj`.
+- [x] Importar arquivos e pastas.
+- [x] Testar no Windows.
+- [ ] Testar no macOS e no Linux.
 
-**Critério:** abrir a aplicação, criar projeto, importar mídia e reabrir sem perder referências.
+## Etapa 2 — Timeline
 
-## Etapa 2 — Timeline básica
-
-- [ ] Modelo de faixas e clipes.
-- [ ] Exibir thumbnails e waveform.
-- [ ] Mover, cortar, dividir e redimensionar clipes.
-- [ ] Undo/redo.
-- [ ] Preview sincronizado.
+- [x] Várias trilhas e clipes, com altura ajustável.
+- [x] Miniaturas e forma de onda.
+- [x] Mover, aparar, dividir, duplicar, copiar e colar.
+- [x] Edição em cascata (ímã).
+- [x] Desfazer e refazer.
+- [x] Preview sincronizado, tela cheia e em janela separada.
 
 ## Etapa 3 — Montagem automática
 
-- [ ] Importação em lote.
-- [ ] Interpretar timestamps em nomes de arquivos, inclusive milissegundos.
-- [ ] Identificar duplicados e timestamps inválidos.
-- [ ] Alertar sobre mídia após o fim da narração.
-- [ ] Permitir ajustes manuais.
+- [x] Importação em lote.
+- [x] Ler o tempo no nome dos arquivos, inclusive milissegundos.
+- [x] Avisos sobre arquivos ignorados e tempos com problema.
+- [x] Ajustes manuais.
 
 ## Etapa 4 — Áudio e legendas
 
-- [ ] Múltiplas faixas de áudio.
-- [ ] Volume, fades e sincronização.
-- [ ] Importar SRT e VTT.
-- [ ] Estilos, posição e modos de exibição de legenda.
+- [x] Várias trilhas de áudio, mixagem, solo e mudo.
+- [x] Volume, fades e música que abaixa com a voz.
+- [x] Gravar narração pelo microfone.
+- [x] Separar o áudio do vídeo.
+- [x] Importar SRT e VTT.
+- [x] Estilos, posição e legenda palavra por palavra.
+- [ ] Detecção de silêncio.
 
 ## Etapa 5 — Efeitos e composição
 
-- [ ] Transformações de escala e posição.
+- [x] Escala, posição e rotação no preview.
+- [x] Movimento em imagens (Ken Burns).
+- [x] Transições e animações de entrada e saída.
+- [x] Sobreposições (PNG, GIF, logo) e textos.
+- [x] Correção de cor e fundo verde (chroma key).
+- [x] Corte, esticar e velocidade.
 - [ ] Keyframes.
-- [ ] Ken Burns para imagens.
-- [ ] Transições, overlays, logo e marca d'água.
-- [ ] Controle de velocidade.
+- [ ] LUT `.cube`.
+- [ ] Desfoque.
+- [ ] Modos de mesclagem.
+- [ ] Remoção de fundo com IA.
 
 ## Etapa 6 — Renderização
 
-- [ ] Pipeline FFmpeg.
-- [ ] MP4 com H.264 e opções compatíveis.
-- [ ] Resoluções e FPS configuráveis.
-- [ ] Detecção de encoder por hardware e fallback CPU.
-- [ ] Progresso, cancelamento e histórico.
-- [ ] Testes de sincronização de áudio e vídeo.
+- [x] Exportação com FFmpeg em MP4 (H.264 + AAC).
+- [x] Resolução, quadros por segundo e qualidade configuráveis.
+- [x] Progresso e cancelamento.
+- [ ] Codificação pela placa de vídeo, com volta para o processador.
+- [ ] Exportação XML/EDL.
 
 ## Etapa 7 — Desempenho e distribuição
 
-- [ ] Proxies e cache inteligente.
-- [ ] Autosave e recuperação.
-- [ ] Templates e presets para redes sociais.
-- [ ] Detecção de silêncio.
-- [ ] Render em segundo plano.
-- [ ] Instaladores e testes de atualização.
+- [x] Salvamento automático e recuperação.
+- [x] Instalador para Windows.
+- [ ] Proxies para mídias pesadas.
+- [ ] Modelos de projeto.
+- [ ] Formato personalizado.
+- [ ] Atualização automática.
 
 ## Proporções de saída
 
@@ -78,6 +85,6 @@ Cada etapa deverá produzir algo testável antes de avançar.
 | 1:1 | 1080 × 1080 |
 | 3:4 | 1080 × 1440 |
 | 4:5 | 1080 × 1350 |
-| Personalizada | Definida pelo usuário |
+| Personalizada (planejada) | Definida pelo usuário |
 
 As dimensões são referências iniciais. A exportação deverá permitir outras resoluções respeitando limites de codec e hardware.
