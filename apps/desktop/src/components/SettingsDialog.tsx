@@ -155,6 +155,8 @@ export default function SettingsDialog({ version, recentCount, onClose, onResetP
               <select value={exportSettings.speed} onChange={(event) => updateExport({ speed: event.target.value })}>
                 {SPEED_PRESETS.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
               </select></label>
+            <label className="settings-row check"><input type="checkbox" checked={exportSettings.gpu} onChange={(event) => updateExport({ gpu: event.target.checked })} />
+              <span>Usar a placa de vídeo quando possível</span></label>
             <label className="settings-row check"><input type="checkbox" checked={exportSettings.normalize} onChange={(event) => updateExport({ normalize: event.target.checked })} />
               <span>Normalizar o volume (−14 LUFS)</span></label>
             <label className="settings-row check"><input type="checkbox" checked={exportSettings.burnCaptions} onChange={(event) => updateExport({ burnCaptions: event.target.checked })} />

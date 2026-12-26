@@ -13,7 +13,7 @@ A ordem pode mudar conforme o uso. Cada item é testado sozinho antes do próxim
 - [x] Marcadores na timeline, com nome e cor.
 - [x] Corte automático de silêncio, com ajuste e prévia antes de aplicar.
 - [x] Melhorar voz em um clique: redução de ruído, equalizador e compressor.
-- [ ] Exportação pela placa de vídeo, com volta automática para o processador.
+- [x] Exportação pela placa de vídeo, com volta automática para o processador.
 
 ### 0.4 — Legendas automáticas
 

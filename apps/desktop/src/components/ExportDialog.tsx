@@ -12,6 +12,7 @@ import {
   buildRenderPlan, FRAME_RATES, outputSize, QUALITY_PRESETS, renderDuration, RESOLUTIONS, SPEED_PRESETS,
   type ProbeInfo, type RenderSettings,
 } from "../lib/render";
+import { ENCODER_LABELS, encoderCandidates, type EncoderId } from "../lib/encoders";
 import { formatTimecode } from "../lib/time";
 import { prepareLuts } from "../lib/lutStore";
 import { prepareMattes } from "../lib/matteStore";
@@ -29,8 +30,8 @@ type Props = {
 };
 
 type FfmpegInfo = { path: string; version: string; major: number };
-type Phase = { kind: "idle" } | { kind: "rendering"; done: number; startedAt: number }
-  | { kind: "done"; output: string; seconds: number } | { kind: "interchange"; output: string; warnings: string[] } | { kind: "error"; message: string };
+type Phase = { kind: "idle" } | { kind: "rendering"; done: number; startedAt: number; fellBack: boolean }
+  | { kind: "done"; output: string; seconds: number; fellBack: boolean } | { kind: "interchange"; output: string; warnings: string[] } | { kind: "error"; message: string };
 
 type Saved = ExportSettings;
 const loadSaved = () => loadExportSettings();
@@ -46,6 +47,8 @@ export default function ExportDialog({ state, media, captionStyle, ratio, projec
   const [ffmpegError, setFfmpegError] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [preparing, setPreparing] = useState(false);
+  /** Placa que passou no teste (null = nenhuma; undefined = ainda testando). */
+  const [gpu, setGpu] = useState<EncoderId | null | undefined>(undefined);
   const phaseRef = useRef(phase);
   const outputRef = useRef("");
   phaseRef.current = phase;
@@ -58,6 +61,7 @@ export default function ExportDialog({ state, media, captionStyle, ratio, projec
     crf: QUALITY_PRESETS.find((entry) => entry.id === saved.quality)?.crf ?? 21,
     preset: saved.speed,
     normalize: saved.normalize,
+    encoder: saved.gpu ? gpu ?? null : null,
   };
 
   useEffect(() => { saveExportSettings(saved); }, [saved]);
@@ -73,22 +77,35 @@ export default function ExportDialog({ state, media, captionStyle, ratio, projec
     return () => { alive = false; };
   }, [ffmpegPath]);
 
+  // A placa codifica um trechinho no tamanho pedido: só a lista do ffmpeg não garante que o driver funciona.
+  useEffect(() => {
+    if (!ffmpeg || !saved.gpu) return;
+    let alive = true;
+    setGpu(undefined);
+    invoke<EncoderId | null>("pick_encoder", { ffmpeg: ffmpeg.path, candidates: encoderCandidates(settings), width: size.width, height: size.height, fps: saved.fps })
+      .then((id) => { if (alive) setGpu(id); }).catch(() => { if (alive) setGpu(null); });
+    return () => { alive = false; };
+  }, [ffmpeg, saved.gpu, size.width, size.height, saved.fps]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Progresso e fim da exportação, vindos do Rust.
   useEffect(() => {
     if (!inTauri()) return;
     const offProgress = listen<number>("render-progress", (event) => {
       setPhase((current) => current.kind === "rendering" ? { ...current, done: event.payload } : current);
     });
+    const offFallback = listen("render-fallback", () => {
+      setPhase((current) => current.kind === "rendering" ? { ...current, done: 0, startedAt: Date.now(), fellBack: true } : current);
+    });
     const offDone = listen<{ ok: boolean; cancelled: boolean; error: string | null }>("render-done", (event) => {
       const current = phaseRef.current;
       if (current.kind !== "rendering") return;
       const { ok, cancelled, error } = event.payload;
       const seconds = (Date.now() - current.startedAt) / 1000;
-      if (ok) setPhase({ kind: "done", output: outputRef.current, seconds });
+      if (ok) setPhase({ kind: "done", output: outputRef.current, seconds, fellBack: current.fellBack });
       else if (cancelled) { setPhase({ kind: "idle" }); onNotice("Exportação cancelada."); }
       else setPhase({ kind: "error", message: error || "O ffmpeg terminou com erro." });
     });
-    return () => { void offProgress.then((off) => off()); void offDone.then((off) => off()); };
+    return () => { void offProgress.then((off) => off()); void offFallback.then((off) => off()); void offDone.then((off) => off()); };
   }, [onNotice]);
 
   useEffect(() => {
@@ -142,8 +159,8 @@ export default function ExportDialog({ state, media, captionStyle, ratio, projec
       const voices = await prepareVoices(state, media);
       const plan = buildRenderPlan(state, media, probes, settings, duration, captionsForExport, texts, captionFont, luts, mattes, voices);
       outputRef.current = target;
-      setPhase({ kind: "rendering", done: 0, startedAt: Date.now() });
-      await invoke("start_render", { job: { ffmpeg: ffmpeg.path, inputs: plan.inputs, filter: plan.filter, outputArgs: plan.outputArgs, output: target, sources: plan.sources, ass: plan.ass, bundledCaptionFont: Boolean(fontFile) } });
+      setPhase({ kind: "rendering", done: 0, startedAt: Date.now(), fellBack: false });
+      await invoke("start_render", { job: { ffmpeg: ffmpeg.path, inputs: plan.inputs, filter: plan.filter, outputArgs: plan.outputArgs, fallbackArgs: plan.fallbackArgs, output: target, sources: plan.sources, ass: plan.ass, bundledCaptionFont: Boolean(fontFile) } });
     } catch (error) {
       setPhase({ kind: "error", message: error instanceof Error ? error.message : String(error) });
     }
@@ -215,8 +232,13 @@ export default function ExportDialog({ state, media, captionStyle, ratio, projec
           </fieldset>
 
           <p className="export-summary">
-            <Clapperboard size={13} /> {size.width}×{size.height} · {saved.fps} fps · duração <b>{formatTimecode(duration)}</b> · H.264 + AAC (MP4), codificado no processador
+            <Clapperboard size={13} /> {size.width}×{size.height} · {saved.fps} fps · duração <b>{formatTimecode(duration)}</b> · H.264 + AAC (MP4)
           </p>
+          <label className="export-check" title="Só muda quem codifica o vídeo: a montagem é igual e a qualidade é equivalente.">
+            <input type="checkbox" checked={saved.gpu} disabled={rendering} onChange={(event) => set({ gpu: event.target.checked })} />
+            Usar a placa de vídeo para exportar mais rápido
+            {saved.gpu && ffmpeg && <span className="export-hint"><Info size={12} /> {gpu === undefined ? "testando a placa…" : gpu ? `vai usar a ${ENCODER_LABELS[gpu]}; se ela falhar, o processador assume` : "nenhuma placa compatível: vai usar o processador"}</span>}
+          </label>
           {preview.warnings.map((warning) => <p key={warning} className="export-note warn"><AlertTriangle size={13} /> {warning}</p>)}
           {hasCaptions && <label className="export-check">
             <input type="checkbox" checked={saved.burnCaptions} disabled={rendering} onChange={(event) => set({ burnCaptions: event.target.checked })} />
@@ -246,6 +268,8 @@ export default function ExportDialog({ state, media, captionStyle, ratio, projec
             <span>{Math.round(progress * 100)}% · {formatTimecode(phase.done)} de {formatTimecode(duration)}
               {remaining !== null ? ` · falta ~${Math.ceil(remaining)} s` : ""}</span>
           </div>}
+          {phase.kind === "rendering" && phase.fellBack && <p className="export-note warn"><AlertTriangle size={13} /> A placa de vídeo falhou. Recomeçando no processador.</p>}
+          {phase.kind === "done" && phase.fellBack && <p className="export-note warn"><AlertTriangle size={13} /> A placa de vídeo falhou no caminho; o vídeo foi feito inteiro no processador.</p>}
           {phase.kind === "done" && <p className="export-note ok"><CheckCircle2 size={13} /> Pronto em {Math.round(phase.seconds)} s: <code>{phase.output}</code></p>}
           {phase.kind === "error" && <div className="export-note warn"><AlertTriangle size={13} /> Falhou: <pre>{phase.message}</pre></div>}
         </div>
@@ -256,7 +280,7 @@ export default function ExportDialog({ state, media, captionStyle, ratio, projec
           {rendering
             ? <button className="button secondary" onClick={() => void invoke("cancel_render")}>Cancelar exportação</button>
             : <button className="button secondary" onClick={onClose}>Fechar</button>}
-          <button className="button primary" disabled={!ffmpeg || rendering || duration <= 0} onClick={() => void startExport()}>
+          <button className="button primary" disabled={!ffmpeg || rendering || duration <= 0 || (saved.gpu && gpu === undefined)} onClick={() => void startExport()}>
             {rendering ? <><Loader2 size={15} className="spin" /> Exportando…</> : "Exportar…"}
           </button>
           </div>

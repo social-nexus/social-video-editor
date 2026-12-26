@@ -1,4 +1,4 @@
-//! Exportação: roda o ffmpeg do sistema (CPU, libx264), lê o progresso e permite cancelar.
+//! Exportação: roda o ffmpeg do sistema (placa de vídeo ou libx264), lê o progresso e permite cancelar.
 //! A montagem do comando (filtros) é feita no frontend; aqui só executamos com segurança.
 
 use std::collections::VecDeque;
@@ -40,6 +40,9 @@ pub struct RenderJob {
     inputs: Vec<String>,
     filter: String,
     output_args: Vec<String>,
+    /// Os mesmos argumentos com o processador: usados se a placa de vídeo falhar.
+    #[serde(default)]
+    fallback_args: Option<Vec<String>>,
     output: String,
     /// Arquivos de mídia usados (para nunca sobrescrever um original).
     sources: Vec<String>,
@@ -238,68 +241,90 @@ pub fn start_render(app: tauri::AppHandle, state: State<RenderState>, job: Rende
     std::fs::write(&filter_path, &filter).map_err(|e| format!("Não foi possível preparar a exportação: {e}"))?;
     let filter_arg = filter_path.to_string_lossy().into_owned();
 
-    let mut cmd = command(&info.path);
-    cmd.args(["-hide_banner", "-y", "-nostdin", "-progress", "pipe:1", "-nostats"]);
-    cmd.args(&job.inputs);
-    if info.major >= 7 {
-        cmd.args(["-/filter_complex", &filter_arg]);
-    } else {
-        cmd.args(["-filter_complex_script", &filter_arg]);
-    }
-    cmd.args(&job.output_args).arg(&job.output);
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
+    let (output, first_args, fallback) = (job.output.clone(), job.output_args.clone(), job.fallback_args.clone());
+    let build = move |output_args: &[String]| {
+        let mut cmd = command(&info.path);
+        cmd.args(["-hide_banner", "-y", "-nostdin", "-progress", "pipe:1", "-nostats"]);
+        cmd.args(&job.inputs);
+        cmd.args([if info.major >= 7 { "-/filter_complex" } else { "-filter_complex_script" }, &filter_arg]);
+        cmd.args(output_args).arg(&job.output);
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
+        cmd
+    };
 
-    let mut child = cmd.spawn().map_err(|e| format!("Não foi possível iniciar o ffmpeg: {e}"))?;
-    let stdout = child.stdout.take().unwrap();
-    let stderr = child.stderr.take().unwrap();
-    *state.child.lock().unwrap() = Some(child);
     *state.cancelled.lock().unwrap() = false;
-
-    // Guarda as últimas linhas do ffmpeg para mostrar se falhar.
-    let tail = Arc::new(Mutex::new(VecDeque::<String>::new()));
-    let tail_writer = tail.clone();
-    let stderr_thread = std::thread::spawn(move || {
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            let mut lines = tail_writer.lock().unwrap();
-            lines.push_back(line);
-            if lines.len() > 30 { lines.pop_front(); }
-        }
-    });
+    let child = build(&first_args).spawn().map_err(|e| format!("Não foi possível iniciar o ffmpeg: {e}"))?;
+    *state.child.lock().unwrap() = Some(child);
 
     let child_slot = state.child.clone();
     let cancelled = state.cancelled.clone();
-    let output = job.output.clone();
     std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let Some(value) = line.strip_prefix("out_time_us=") {
-                if let Ok(us) = value.trim().parse::<i64>() {
-                    let _ = app.emit("render-progress", (us.max(0) as f64) / 1_000_000.0);
-                }
+        let progress = |seconds: f64| { let _ = app.emit("render-progress", seconds); };
+        let (mut ok, mut log) = follow(&child_slot, progress);
+        // A placa falhou (driver, memória, limite de sessões): recomeça inteiro no processador.
+        if let Some(args) = fallback.filter(|_| !ok) {
+            let restarted = {
+                let mut slot = child_slot.lock().unwrap();
+                // Com a trava na mão: um cancelamento ou já marcou a bandeira ou vai achar o processo novo.
+                if *cancelled.lock().unwrap() { false } else { match build(&args).spawn() { Ok(child) => { *slot = Some(child); true } Err(_) => false } }
+            };
+            if restarted {
+                let _ = app.emit("render-fallback", ());
+                (ok, log) = follow(&child_slot, progress);
             }
         }
-        let _ = stderr_thread.join();
-        // Espera o processo sem segurar a trava (o cancelar precisa dela para matar o ffmpeg).
-        let status = loop {
-            let mut slot = child_slot.lock().unwrap();
-            match slot.as_mut().map(|child| child.try_wait()) {
-                Some(Ok(Some(status))) => { slot.take(); break Some(status); }
-                Some(Ok(None)) => { drop(slot); std::thread::sleep(std::time::Duration::from_millis(50)); }
-                _ => { slot.take(); break None; }
-            }
-        };
         let _ = std::fs::remove_file(&filter_path);
         let _ = std::fs::remove_file(&ass_path);
         let was_cancelled = *cancelled.lock().unwrap();
-        let ok = !was_cancelled && status.map(|s| s.success()).unwrap_or(false);
+        let ok = ok && !was_cancelled;
         if !ok { let _ = std::fs::remove_file(&output); }
-        let error = if ok || was_cancelled { None } else {
-            let lines = tail.lock().unwrap();
-            let start = lines.len().saturating_sub(8);
-            Some(lines.iter().skip(start).cloned().collect::<Vec<_>>().join("\n"))
-        };
+        let error = (!ok && !was_cancelled).then_some(log);
         let _ = app.emit("render-done", RenderDone { ok, cancelled: was_cancelled, error });
     });
     Ok(())
+}
+
+/// Acompanha o ffmpeg da vaga até acabar. Devolve se deu certo e as últimas linhas do que ele disse.
+fn follow(slot: &Mutex<Option<Child>>, progress: impl Fn(f64)) -> (bool, String) {
+    let Some((stdout, stderr)) = slot.lock().unwrap().as_mut().and_then(|child| Some((child.stdout.take()?, child.stderr.take()?))) else { return (false, String::new()) };
+    let log = std::thread::spawn(move || {
+        let mut lines = VecDeque::<String>::new();
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            lines.push_back(line);
+            if lines.len() > 8 { lines.pop_front(); }
+        }
+        Vec::from(lines).join("\n")
+    });
+    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        if let Some(us) = line.strip_prefix("out_time_us=").and_then(|value| value.trim().parse::<i64>().ok()) { progress(us.max(0) as f64 / 1_000_000.0); }
+    }
+    let log = log.join().unwrap_or_default();
+    // Espera o processo sem segurar a trava (o cancelar precisa dela para matar o ffmpeg).
+    loop {
+        let mut slot = slot.lock().unwrap();
+        match slot.as_mut().map(|child| child.try_wait()) {
+            Some(Ok(Some(status))) => { slot.take(); return (status.success(), log); }
+            Some(Ok(None)) => { drop(slot); std::thread::sleep(std::time::Duration::from_millis(50)); }
+            _ => { slot.take(); return (false, log); }
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct EncoderCandidate {
+    id: String,
+    args: Vec<String>,
+}
+
+/// O primeiro codificador que grava mesmo alguns quadros no tamanho pedido (None = nenhum: fica o processador).
+#[tauri::command(async)]
+pub fn pick_encoder(ffmpeg: String, candidates: Vec<EncoderCandidate>, width: u32, height: u32, fps: u32) -> Option<String> {
+    let source = format!("color=c=gray:s={width}x{height}:r={fps}:d=0.2");
+    candidates.into_iter().find(|candidate| {
+        command(&ffmpeg).args(["-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", &source])
+            .args(&candidate.args).args(["-f", "null", "-"])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|status| status.success())
+    }).map(|candidate| candidate.id)
 }
 
 /// Cancela a exportação em andamento (o arquivo incompleto é apagado).

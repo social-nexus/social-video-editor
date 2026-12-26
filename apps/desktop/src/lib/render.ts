@@ -13,6 +13,7 @@ import { cropFilter, isFullCrop } from "./crop";
 import { lutFilters } from "./lut";
 import { edgeFilter, type MatteInfo } from "./matteCore";
 import { blendFilters } from "./blend";
+import { cpuArgs, gpuArgs, type EncoderId } from "./encoders";
 import { voiceKey } from "./voice";
 import { joinRuns, sumExpr } from "./runs";
 import { backdropFilters, blurFilters, blurSigma } from "./blur";
@@ -48,6 +49,8 @@ export type RenderSettings = {
   preset: string;
   /** Normaliza o volume final para o padrão das redes (−14 LUFS). */
   normalize?: boolean;
+  /** Placa de vídeo que codifica. Ausente = processador. */
+  encoder?: EncoderId | null;
 };
 
 export type ProbeInfo = { hasVideo: boolean; hasAudio: boolean };
@@ -63,6 +66,8 @@ export type RenderPlan = {
   inputs: string[];
   filter: string;
   outputArgs: string[];
+  /** Os mesmos argumentos com o processador, para quando a placa de vídeo falhar (null = já é o processador). */
+  fallbackArgs: string[] | null;
   /** Arquivos de mídia usados (o arquivo final nunca pode ser um deles). */
   sources: string[];
   duration: number;
@@ -385,13 +390,15 @@ export function buildRenderPlan(
   if (missing) warnings.push(`${missing} clipe(s) com mídia não vinculada ficaram de fora.`);
   if (!overlays && !textLayers) warnings.push("Nenhuma imagem visível: o vídeo sairá preto.");
 
-  const outputArgs = [
+  const outputWith = (encoder: string[]) => [
     "-map", "[vout]",
     ...(audioLabels.length ? ["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"] : ["-an"]),
-    "-c:v", "libx264", "-preset", settings.preset, "-crf", String(settings.crf), "-pix_fmt", "yuv420p",
+    ...encoder,
     "-r", String(fps), "-t", num(total), "-movflags", "+faststart",
   ];
-  return { inputs, filter: chains.join(";\n"), outputArgs, sources: [...sources], duration: total, warnings, ass };
+  const outputArgs = outputWith(settings.encoder ? gpuArgs(settings.encoder, settings) : cpuArgs(settings));
+  const fallbackArgs = settings.encoder ? outputWith(cpuArgs(settings)) : null;
+  return { inputs, filter: chains.join(";\n"), outputArgs, fallbackArgs, sources: [...sources], duration: total, warnings, ass };
 }
 
 /** Clipes sem caminho de arquivo (importados só no navegador) não podem ser exportados. */

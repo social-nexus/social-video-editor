@@ -15,7 +15,9 @@ export type AppSettings = {
   autoSaveMinutes: number;
 };
 
-export type ExportSettings = { resolution: number; fps: number; quality: string; speed: string; burnCaptions: boolean; normalize: boolean };
+export type ExportSettings = { resolution: number; fps: number; quality: string; speed: string; burnCaptions: boolean; normalize: boolean;
+  /** Codificar na placa de vídeo quando ela puder (senão, no processador). */
+  gpu: boolean };
 
 export const SETTINGS_KEY = "sve.settings";
 export const EXPORT_KEY = "sve.export";
@@ -24,7 +26,7 @@ export const FFMPEG_KEY = "sve.ffmpegPath";
 export const RATIO_OPTIONS = ["9:16", "16:9", "1:1", "4:5", "3:4"];
 export const DEFAULT_SETTINGS: AppSettings = { imageDuration: 5, transitionDuration: 0.5, defaultRatio: "9:16", autoSaveMinutes: 0 };
 export const AUTO_SAVE_OPTIONS = [0, 1, 2, 5, 10];
-export const DEFAULT_EXPORT: ExportSettings = { resolution: 1080, fps: 30, quality: "good", speed: "medium", burnCaptions: true, normalize: true };
+export const DEFAULT_EXPORT: ExportSettings = { resolution: 1080, fps: 30, quality: "good", speed: "medium", burnCaptions: true, normalize: true, gpu: true };
 
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 const browserStorage = (): Storage | null => { try { return typeof localStorage === "undefined" ? null : localStorage; } catch { return null; } };
