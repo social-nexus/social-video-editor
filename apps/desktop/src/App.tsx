@@ -14,7 +14,7 @@ import { DEFAULT_CAPTION_STYLE } from "./types";
 import { formatSeconds, formatTimecode, roundTime } from "./lib/time";
 import { appSettings } from "./lib/settings";
 import { fileNameOf, formatSize, kindFromFileName, kindOfFile, MEDIA_EXTENSIONS, probeMediaDuration } from "./lib/media";
-import { nudgeRoom, pasteCopies, placeClips, removeClips } from "./lib/selection";
+import { groupClips, nudgeRoom, pasteCopies, placeClips, regroupAfterSplit, removeClips, renewGroups, ungroupClips } from "./lib/selection";
 import { clipEnd, sourceDurationOf, splitClip, rippleFollowers, shiftClips , changeClipSpeed, clipSpeed } from "./lib/timeline";
 import { clampFade, formatPercent } from "./lib/audio";
 import { formatCaptions, newCaptionAt, parseCaptions, shiftCaptions, sortCaptions, type CaptionFormat } from "./lib/captions";
@@ -783,6 +783,7 @@ export default function App() {
       let trackId = free?.id;
       if (!trackId) { const track = newTrack("audio"); tracks = [...tracks, track]; trackId = track.id; created = true; }
       const sound: TimelineClip = { id: audioId, mediaId: clip.mediaId, trackId, start: clip.start, duration: clip.duration, inPoint: clip.inPoint,
+        ...(clip.group ? { group: clip.group } : {}),
         ...(clip.speed ? { speed: clip.speed } : {}), ...(clip.volume !== undefined ? { volume: clip.volume } : {}),
         ...(clip.fadeIn ? { fadeIn: clip.fadeIn } : {}), ...(clip.fadeOut ? { fadeOut: clip.fadeOut } : {}) };
       const muted = state.clips.map((entry) => {
@@ -1371,18 +1372,20 @@ export default function App() {
       .filter((clip) => !isLocked(clip.trackId));
     const targets = new Set(candidates.map((clip) => clip.id));
     let splits = 0;
+    const added = new Set<string>();
     const next = current.flatMap((clip) => {
       if (!targets.has(clip.id)) return [clip];
       const parts = splitClip(clip, at, crypto.randomUUID(), hasSource(clip));
       if (!parts) return [clip];
       splits++;
+      added.add(parts[1].id);
       return parts;
     });
     if (!splits) {
       setNotice(chosen.length ? "Posicione o playhead dentro do clipe selecionado (e destravado) para dividir." : "Não há clipe sob o playhead para dividir.");
       return;
     }
-    editClips(() => next);
+    editClips(() => regroupAfterSplit(next, added, at));
     setNotice(splits === 1 ? "Clipe dividido no playhead." : `${splits} clipes divididos no playhead.`);
   }
 
@@ -1393,7 +1396,7 @@ export default function App() {
     if (!targets.length) { setNotice("Esta trilha está travada."); return; }
     const end = Math.max(...targets.map((clip) => trackEnd(timelineRef.current.clips, clip.trackId)));
     const first = Math.min(...targets.map((clip) => clip.start));
-    const copies = targets.map((clip): TimelineClip => ({ ...clip, id: crypto.randomUUID(), start: roundTime(clip.start - first + end) }));
+    const copies = renewGroups(targets.map((clip): TimelineClip => ({ ...clip, id: crypto.randomUUID(), start: roundTime(clip.start - first + end) })));
     editClips((current) => [...current, ...copies]);
     setSelection(copies.map((clip) => clip.id));
     setNotice(copies.length > 1 ? `${copies.length} clipes duplicados no fim das trilhas.` : "Clipe duplicado no fim da trilha.");
@@ -1413,11 +1416,29 @@ export default function App() {
       return clip.text || item ? [{ clip, kind: clip.text ? "video" as const : trackKindFor(item!.kind) }] : [];
     });
     if (!copied.length) { setNotice("Nada para colar."); return; }
-    const pasted = pasteCopies(copied, timelineRef.current.tracks, playheadRef.current);
+    const result = pasteCopies(copied, timelineRef.current.tracks, playheadRef.current);
+    const pasted = { ...result, clips: renewGroups(result.clips) };
     setNotice(copied.length > 1 ? `${copied.length} clipes colados no playhead.` : "Clipe colado no playhead.");
     editTimeline((state) => ({ ...state, tracks: pasted.tracks, clips: placeAll(state.clips, pasted.clips) }));
     setSelection(pasted.clips.map((clip) => clip.id));
     setSelectedCaptionId(null);
+  }
+
+  /** Junta os clipes selecionados num grupo (grupos que já existiam na seleção viram um só). */
+  function groupSelected() {
+    const targets = editableSelection();
+    if (targets.length < 2) { setNotice("Selecione dois clipes ou mais (em trilhas destravadas) para agrupar."); return; }
+    if (targets[0].group && targets.every((clip) => clip.group === targets[0].group)) { setNotice("Estes clipes já estão agrupados."); return; }
+    const group = crypto.randomUUID();
+    editClips((current) => groupClips(current, new Set(targets.map((clip) => clip.id)), group));
+    setNotice(`${targets.length} clipes agrupados: clicar em um seleciona todos. Duplo clique escolhe só um.`);
+  }
+
+  function ungroupSelected() {
+    const targets = editableSelection().filter((clip) => clip.group);
+    if (!targets.length) { setNotice("Não há grupo na seleção."); return; }
+    editClips((current) => ungroupClips(current, new Set(targets.map((clip) => clip.id))));
+    setNotice("Clipes desagrupados.");
   }
 
   /** Empurra a seleção; para quando o primeiro clipe encosta num vizinho. */
@@ -1606,6 +1627,7 @@ export default function App() {
     else if (ctrl && key === "d") duplicateSelected();
     else if (ctrl && key === "c") copySelected();
     else if (ctrl && key === "a") selectAllClips();
+    else if (ctrl && key === "g") { if (event.shiftKey) ungroupSelected(); else groupSelected(); }
     else if (ctrl && key === "v") pasteAtPlayhead();
     else if (ctrl) return;
     else if (key === " ") togglePlay();
@@ -1829,6 +1851,7 @@ export default function App() {
           ...(!text && validAmount(clip.backdrop) ? { backdrop: validAmount(clip.backdrop)! } : {}),
           ...(!text && validLut(clip.lut) ? { lut: validLut(clip.lut)! } : {}),
           ...(!text && validCrop(clip.crop) ? { crop: validCrop(clip.crop)! } : {}),
+          ...(typeof clip.group === "string" && clip.group ? { group: clip.group } : {}),
           start: Math.max(0, start), duration, inPoint: Number.isFinite(inPoint) ? Math.max(0, inPoint) : 0,
           ...(Number.isFinite(speed) && speed > 0 && speed !== 1 ? { speed } : {}),
           ...(Number.isFinite(volume) && volume >= 0 && volume < 1 ? { volume } : {}),
@@ -2225,6 +2248,8 @@ export default function App() {
             onMoveClips={moveClips}
             onRemoveSelected={removeSelected}
             onCopy={copySelected}
+            onGroup={groupSelected}
+            onUngroup={ungroupSelected}
             onNudge={nudgeSelected}
             playhead={playhead}
             ratio={ratio}

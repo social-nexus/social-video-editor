@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TimelineClip, Track } from "../types";
-import { groupTrackOffset, nudgeRoom, pasteCopies, placeClips, rangeSelection, removeClips, shiftGroup, toggleSelected } from "./selection";
+import { activeGroups, expandGroups, groupClips, regroupAfterSplit, renewGroups, toggleGroup, ungroupClips, groupTrackOffset, nudgeRoom, pasteCopies, placeClips, rangeSelection, removeClips, shiftGroup, toggleSelected } from "./selection";
 
 const clip = (id: string, trackId: string, start: number, duration = 2): TimelineClip => ({ id, mediaId: "m", trackId, start, duration, inPoint: 0 });
 const track = (id: string, kind: "video" | "audio", locked = false): Track => ({ id, kind, locked, hidden: false, muted: false });
@@ -52,5 +52,37 @@ describe("seleção de vários clipes", () => {
     expect(next.length).toBe(5);
     expect(clips.map((c) => [c.trackId, c.start])).toEqual([["V1", 10], ["V2", 11], [next[4].id, 10]]);
     expect(new Set(clips.map((c) => c.id)).size).toBe(3);
+  });
+});
+
+describe("grupos", () => {
+  const g = (c: TimelineClip, group: string): TimelineClip => ({ ...c, group });
+  const clips = [g(clip("a", "V1", 0), "x"), g(clip("b", "V1", 2), "x"), clip("c", "V1", 4), g(clip("d", "V1", 6), "y")];
+  const names = (list: TimelineClip[]) => list.map((c) => c.group ?? "-");
+  let n = 0;
+  const id = () => `g${++n}`;
+
+  it("clicar em um traz o grupo; Ctrl põe e tira o grupo inteiro; clipe que sobrou sozinho está solto", () => {
+    expect(expandGroups(["b"], clips)).toEqual(["a", "b"]);
+    expect(expandGroups(["c"], clips)).toEqual(["c"]);
+    expect(toggleGroup(["c"], "a", clips)).toEqual(["c", "b", "a"]);
+    expect(toggleGroup(["c", "b", "a"], "b", clips)).toEqual(["c"]);
+    expect([...activeGroups(clips)]).toEqual(["x"]);
+  });
+
+  it("agrupar junta grupos num só; desagrupar solta todos os do grupo", () => {
+    expect(names(groupClips(clips, new Set(["a", "b", "c"]), "z"))).toEqual(["z", "z", "z", "y"]);
+    expect(names(ungroupClips(clips, new Set(["a"])))).toEqual(["-", "-", "-", "y"]);
+  });
+
+  it("cópias viram um grupo próprio; copiado sem o resto fica solto", () => {
+    n = 0;
+    expect(names(renewGroups(clips, id))).toEqual(["g1", "g1", "-", "-"]);
+  });
+
+  it("ao dividir, o que vem depois do corte vira outro grupo", () => {
+    n = 0;
+    const after = [g(clip("v", "V1", 0, 3), "x"), g(clip("v2", "V1", 3, 3), "x"), g(clip("s", "A1", 0, 3), "x"), g(clip("s2", "A1", 3, 3), "x"), g(clip("t", "V2", 5), "x"), g(clip("o", "V1", 8), "y")];
+    expect(names(regroupAfterSplit(after, new Set(["v2", "s2"]), 3, id))).toEqual(["x", "g1", "x", "g1", "g1", "y"]);
   });
 });

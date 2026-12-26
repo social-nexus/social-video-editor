@@ -84,6 +84,8 @@ export type TimelineClip = {
   chroma?: ClipChroma;
   /** Remover o fundo com IA (o recorte fica guardado na pasta do app, por mídia). */
   matte?: ClipMatte;
+  /** Grupo: clipes com o mesmo valor são selecionados e movidos juntos. Ausente (ou sem outro igual) = solto. */
+  group?: string;
   /** Clipe de texto (título, chamada…): desenhado pelo editor, sem arquivo de mídia (mediaId vazio). */
   text?: ClipText;
 };

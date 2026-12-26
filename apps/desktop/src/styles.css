@@ -429,6 +429,7 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .record-live i { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 4px #ef444433; animation: rec-blink 1s infinite; }
 @keyframes rec-blink { 50% { opacity: .35; } }
 .chroma-title { margin-top: 14px; }
+.timeline-clip .clip-group { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; z-index: 1; pointer-events: none; }
 .timeline-marquee { position: absolute; z-index: 5; pointer-events: none; border: 1px solid #ec4899; background: rgba(236, 72, 153, .14); border-radius: 2px; }
 .matte-note { margin: 2px 0 6px; font-size: 10px; line-height: 1.5; color: #8b8b96; }
 .matte-job { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 10px; color: #b4b4be; }

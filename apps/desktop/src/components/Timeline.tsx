@@ -5,7 +5,7 @@ import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import ClipThumbs, { THUMB_MIN_HEIGHT } from "./ClipThumbs";
 import {
   AudioLines, ChevronDown, Copy, Eye, EyeOff, Film, Lock, LockOpen, Magnet, Maximize2, Plus, Redo2, Scissors,
-  Crop as CropIcon, Mic, SquareSplitHorizontal, Unlink, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut,
+  Crop as CropIcon, Group, Mic, SquareSplitHorizontal, Unlink, Trash2, Type, Undo2, Ungroup, Volume2, VolumeX, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 import type { Caption, ClipAudio, ClipGeometry, MediaItem, TimelineClip, Track, TrackKind } from "../types";
 import { formatSeconds, formatTimecode, parseSeconds, roundTime } from "../lib/time";
@@ -14,7 +14,7 @@ import {
   type DragMode, SPEED_OPTIONS,
 } from "../lib/timeline";
 import { freeBounds, trackKindFor, trackLabel , DEFAULT_TRACK_HEIGHT, TRACK_HEIGHT_PRESETS, trackHeight } from "../lib/tracks";
-import { groupTrackOffset, rangeSelection, shiftGroup, toggleSelected } from "../lib/selection";
+import { activeGroups, expandGroups, groupTrackOffset, rangeSelection, shiftGroup, toggleGroup } from "../lib/selection";
 import { clipVolume, effectiveFades, formatPercent, trackVolume } from "../lib/audio";
 import ClipWaveform from "./ClipWaveform";
 import CaptionLane, { CaptionEditBar } from "./CaptionLane";
@@ -55,6 +55,9 @@ type DragState = {
   groupNow: Map<string, TimelineClip>;
 };
 
+/** Cores da faixa que marca os clipes de um mesmo grupo (longe do rosa da seleção). */
+const GROUP_COLORS = ["#22d3ee", "#a3e635", "#facc15", "#60a5fa", "#34d399", "#c4b5fd"];
+
 /** Retângulo de seleção, em px do conteúdo da timeline. `base` = seleção que já havia (Ctrl/Shift). */
 type Marquee = { x0: number; y0: number; x1: number; y1: number; startX: number; startY: number; base: string[]; active: boolean; time: number | null };
 
@@ -70,6 +73,8 @@ type Props = {
   onMoveClips: (moved: TimelineClip[]) => void;
   onRemoveSelected: () => void;
   onCopy: () => void;
+  onGroup: () => void;
+  onUngroup: () => void;
   onNudge: (delta: number) => void;
   playhead: number;
   ratio: string;
@@ -131,6 +136,13 @@ export default function Timeline(props: Props) {
   const { media, tracks, clips, selectedIds, playhead, ratio, canAddClip } = props;
   const selectedClipId = selectedIds.length === 1 ? selectedIds[0] : null;
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const groups = useMemo(() => activeGroups(clips), [clips]);
+  const groupColors = useMemo(() => new Map([...groups].map((group, index) => [group, GROUP_COLORS[index % GROUP_COLORS.length]])), [groups]);
+  const selectedGroups = new Set(clips.filter((clip) => selectedSet.has(clip.id)).map((clip) => clip.group && groups.has(clip.group) ? clip.group : null));
+  /** Clipe de um grupo escolhido sozinho (duplo clique): dá para ajustar e arrastar só ele. */
+  const soloRef = useRef<string | null>(null);
+  const lastPressRef = useRef<{ clipId: string; x: number; y: number; at: number } | null>(null);
+  const swallowClickRef = useRef(false);
   const tracksRef = useRef<HTMLDivElement>(null);
   const [marquee, setMarquee] = useState<Marquee | null>(null);
   const marqueeRef = useRef<Marquee | null>(null);
@@ -223,17 +235,23 @@ export default function Timeline(props: Props) {
     if (event.button !== 0) return;
     event.stopPropagation();
     event.preventDefault();
-    if (mode === "move" && (event.ctrlKey || event.metaKey)) { props.onSelectClips(toggleSelected(selectedIds, clip.id)); return; }
+    if (mode === "move" && (event.ctrlKey || event.metaKey)) { props.onSelectClips(toggleGroup(selectedIds, clip.id, clips)); return; }
     if (mode === "move" && event.shiftKey) {
       const anchor = clips.find((entry) => entry.id === selectedIds[selectedIds.length - 1]);
       const unlocked = clips.filter((entry) => !trackById.get(entry.trackId)?.locked);
-      props.onSelectClips(anchor ? rangeSelection(anchor, clip, unlocked, orderedTracks.map((entry) => entry.id)) : [clip.id]);
+      props.onSelectClips(expandGroups(anchor ? rangeSelection(anchor, clip, unlocked, orderedTracks.map((entry) => entry.id)) : [clip.id], clips));
       return;
     }
     // Clicar num clipe que já faz parte da seleção não a desfaz: dá para arrastar todos (um clique simples escolhe só ele, ao soltar).
-    const group = mode === "move" && selectedIds.length > 1 && selectedSet.has(clip.id)
-      ? clips.filter((entry) => selectedSet.has(entry.id) && !trackById.get(entry.trackId)?.locked) : [];
-    if (!group.length) props.onSelectClip(clip);
+    // Clipe agrupado leva o grupo todo; aparar vale só para ele.
+    if (mode === "move") lastPressRef.current = { clipId: clip.id, x: event.clientX, y: event.clientY, at: event.timeStamp };
+    const solo = soloRef.current === clip.id && selectedClipId === clip.id;
+    if (!solo) soloRef.current = null;
+    const chosen = mode !== "move" || solo ? [clip.id] : selectedIds.length > 1 && selectedSet.has(clip.id) ? selectedIds : expandGroups([clip.id], clips);
+    const chosenSet = new Set(chosen);
+    const group = chosen.length > 1 ? clips.filter((entry) => chosenSet.has(entry.id) && !trackById.get(entry.trackId)?.locked) : [];
+    if (chosen.length === 1) props.onSelectClip(clip);
+    else if (chosen !== selectedIds) props.onSelectClips(chosen);
     const track = trackById.get(clip.trackId);
     if (track?.locked) { props.onNotice("Esta trilha está travada. Destrave para editar."); return; }
     const original: ClipGeometry = { start: clip.start, duration: clip.duration, inPoint: clip.inPoint };
@@ -246,11 +264,30 @@ export default function Timeline(props: Props) {
       trackId: clip.trackId, trackKind: track?.kind ?? trackKindFor(mediaById.get(clip.mediaId)?.kind ?? "video"),
       sourceDuration: sourceDurationOf(mediaById.get(clip.mediaId)),
       // Em cascata, os seguintes andam junto: não servem de ímã.
-      snapTargets: snapTargetsFor(clip.id, ripple ? clips.filter((other) => !followers.has(other.id)) : group.length ? clips.filter((other) => !selectedSet.has(other.id)) : clips, playhead),
+      snapTargets: snapTargetsFor(clip.id, ripple ? clips.filter((other) => !followers.has(other.id)) : group.length ? clips.filter((other) => !chosenSet.has(other.id)) : clips, playhead),
       minStart: bounds.minStart, maxEnd: bounds.maxEnd, speed: clipSpeed(clip),
     };
     dragRef.current = state;
     setDrag(state);
+  }
+
+  /**
+   * Duplo clique num clipe agrupado escolhe só ele. Contado aqui, e não pelo onDoubleClick: o primeiro clique abre a barra
+   * da seleção, que empurra as trilhas para baixo e tira o clipe de baixo do ponteiro.
+   */
+  function catchDoublePress(event: ReactPointerEvent) {
+    swallowClickRef.current = false;
+    const last = lastPressRef.current;
+    lastPressRef.current = null;
+    if (!last || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.timeStamp - last.at > 400 || Math.hypot(event.clientX - last.x, event.clientY - last.y) > 5) return;
+    const clip = clips.find((entry) => entry.id === last.clipId);
+    if (!clip?.group || !groups.has(clip.group)) return;
+    event.stopPropagation();
+    event.preventDefault();
+    swallowClickRef.current = true;
+    soloRef.current = clip.id;
+    props.onSelectClip(clip);
   }
 
   /** Trilha compatível e destravada sob o ponteiro (para mover clipes entre trilhas). */
@@ -297,8 +334,7 @@ export default function Timeline(props: Props) {
       dragRef.current = null;
       setDrag(null);
       if (commit && current && !current.moved && current.group.length) {
-        const clicked = propsRef.current.clips.find((entry) => entry.id === current.clipId);
-        if (clicked) propsRef.current.onSelectClip(clicked);
+        propsRef.current.onSelectClips(expandGroups([current.clipId], propsRef.current.clips));
       }
       if (!commit || !current?.moved) return;
       if (current.group.length) propsRef.current.onMoveClips([...current.groupNow.values()]);
@@ -422,7 +458,7 @@ export default function Timeline(props: Props) {
         const rect = element.getBoundingClientRect();
         return rect.left - box.left < right && rect.right - box.left > left && rect.top - box.top < bottom && rect.bottom - box.top > top;
       }).map((element) => element.dataset.clipId!);
-      onSelectClips([...new Set([...current.base, ...hit])]);
+      onSelectClips(expandGroups([...new Set([...current.base, ...hit])], propsRef.current.clips));
     };
     const up = () => finish(true);
     const cancel = () => finish(false);
@@ -550,6 +586,7 @@ export default function Timeline(props: Props) {
       title={`${clip.text ? `Texto: ${textLabel(clip.text)}` : item?.name ?? "Mídia não vinculada"} · ${formatSeconds(geometry.duration)}s${sound && volume !== 1 ? ` · volume ${formatPercent(volume)}` : ""}`}>
       {!audio && !clip.text && item && laneHeight >= THUMB_MIN_HEIGHT && <ClipThumbs item={item} time={geometry.inPoint} />}
       {sound && item && <ClipWaveform item={item} inPoint={geometry.inPoint} sourceSpan={geometry.duration * clipSpeed(clip)} width={width} height={Math.max(12, laneHeight - 11)} />}
+      {clip.group && groups.has(clip.group) && <div className="clip-group" title="Clipe agrupado" style={{ background: groupColors.get(clip.group) }} />}
       {fades.fadeIn > 0 && <div className="clip-fade in" style={{ width: fades.fadeIn * pps }} />}
       {fades.fadeOut > 0 && <div className="clip-fade out" style={{ width: fades.fadeOut * pps }} />}
       {!audio && (clip.animIn || clip.animOut) && (() => {
@@ -610,7 +647,8 @@ export default function Timeline(props: Props) {
   const dragInfo = drag?.moved ? `${formatTimecode(drag.preview.start)} → ${formatTimecode(clipEnd(drag.preview))} · ${formatSeconds(drag.preview.duration)}s` : null;
 
   return (
-    <div className="timeline-panel panel">
+    <div className="timeline-panel panel" onPointerDownCapture={catchDoublePress}
+      onClickCapture={(event) => { if (swallowClickRef.current) { swallowClickRef.current = false; event.stopPropagation(); event.preventDefault(); } }}>
       <div className="timeline-toolbar">
         <div><span className="eyebrow">EDIÇÃO</span><h2>Timeline</h2></div>
         <div className="timeline-actions">
@@ -647,6 +685,8 @@ export default function Timeline(props: Props) {
         <button className="button secondary compact" onClick={() => props.onNudge(0.5)}>0,5s →</button>
         <button className="button secondary compact" title="Copiar (Ctrl+C); Ctrl+V cola no playhead" onClick={props.onCopy}>Copiar</button>
         <button className="button secondary compact" title="Copia para o fim das trilhas (Ctrl+D)" onClick={props.onDuplicate}><Copy size={12} /> Duplicar</button>
+        {(selectedGroups.size > 1 || selectedGroups.has(null)) && <button className="button secondary compact" title="Unir num grupo: clicar em um seleciona todos (Ctrl+G)" onClick={props.onGroup}><Group size={12} /> Agrupar</button>}
+        {[...selectedGroups].some(Boolean) && <button className="button secondary compact" title="Desfazer o grupo (Ctrl+Shift+G)" onClick={props.onUngroup}><Ungroup size={12} /> Desagrupar</button>}
         <button className="button secondary compact" title="Remover todos os selecionados (Del)" onClick={props.onRemoveSelected}><X size={12} /> Remover</button>
       </div>}
       {selectedClip && <div className="clip-edit-controls">

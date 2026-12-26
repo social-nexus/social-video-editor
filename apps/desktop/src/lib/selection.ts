@@ -93,3 +93,57 @@ export function pasteCopies(copied: { clip: TimelineClip; kind: TrackKind }[], t
   }
   return { tracks: next, clips: copied.map(({ clip }) => ({ ...clip, id: newId(), trackId: target.get(clip.trackId)!, start: roundTime(Math.max(0, at) + clip.start - first) })) };
 }
+
+// ---- Grupos ---------------------------------------------------------------------
+
+/** Grupos de verdade: com dois clipes ou mais (o que sobra sozinho está solto). */
+export function activeGroups(clips: TimelineClip[]): Set<string> {
+  const seen = new Set<string>(), active = new Set<string>();
+  for (const { group } of clips) if (group) (seen.has(group) ? active : seen).add(group);
+  return active;
+}
+
+/** Completa a seleção com o resto dos grupos dela (a ordem dada fica no fim: o último continua sendo o de partida). */
+export function expandGroups(ids: string[], clips: TimelineClip[]): string[] {
+  const chosen = new Set(ids);
+  const groups = new Set(clips.filter((clip) => clip.group && chosen.has(clip.id)).map((clip) => clip.group));
+  return [...clips.filter((clip) => clip.group && groups.has(clip.group) && !chosen.has(clip.id)).map((clip) => clip.id), ...ids];
+}
+
+/** Ctrl + clique num clipe: põe ou tira o grupo inteiro dele. */
+export function toggleGroup(selection: string[], id: string, clips: TimelineClip[]): string[] {
+  const members = expandGroups([id], clips);
+  const rest = selection.filter((entry) => !members.includes(entry));
+  return selection.includes(id) ? rest : [...rest, ...members];
+}
+
+export const groupClips = (clips: TimelineClip[], ids: Set<string>, group: string): TimelineClip[] =>
+  clips.map((clip) => ids.has(clip.id) ? { ...clip, group } : clip);
+
+/** Desfaz por inteiro os grupos dos clipes dados. */
+export function ungroupClips(clips: TimelineClip[], ids: Set<string>): TimelineClip[] {
+  const groups = new Set(clips.filter((clip) => clip.group && ids.has(clip.id)).map((clip) => clip.group));
+  return clips.map((clip) => {
+    if (!clip.group || !groups.has(clip.group)) return clip;
+    const { group: _group, ...rest } = clip;
+    return rest;
+  });
+}
+
+/** Cópias formam grupos próprios, separados dos originais; quem foi copiado sem o resto do grupo fica solto. */
+export function renewGroups(copies: TimelineClip[], newId: () => string = () => crypto.randomUUID()): TimelineClip[] {
+  const active = activeGroups(copies);
+  const names = new Map([...active].map((group) => [group, newId()]));
+  return copies.map((clip) => {
+    if (!clip.group) return clip;
+    const { group, ...rest } = clip;
+    return names.has(group) ? { ...rest, group: names.get(group)! } : rest;
+  });
+}
+
+/** Depois de dividir em `at`: nos grupos divididos, o que vem depois do corte vira um grupo separado. `added` = segundas partes. */
+export function regroupAfterSplit(clips: TimelineClip[], added: Set<string>, at: number, newId: () => string = () => crypto.randomUUID()): TimelineClip[] {
+  const names = new Map<string, string>();
+  for (const clip of clips) if (clip.group && added.has(clip.id) && !names.has(clip.group)) names.set(clip.group, newId());
+  return clips.map((clip) => clip.group && names.has(clip.group) && clip.start >= at - 1e-3 ? { ...clip, group: names.get(clip.group)! } : clip);
+}
