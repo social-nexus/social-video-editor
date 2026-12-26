@@ -137,7 +137,7 @@ export function applyCuts(state: TimelineState, cuts: TimeRange[], trackIds: Set
   if (!options.follow) return { ...state, clips };
   const captions = state.captions.flatMap((caption): Caption[] => {
     const start = after(caption.start), end = after(caption.end);
-    return end - start < 0.1 ? [] : [{ ...caption, start, end }];
+    return end - start < 0.1 ? [] : [{ ...caption, start, end, ...(caption.words ? { words: caption.words.map((at) => after(caption.start + at) - start) } : {}) }];
   });
   return { ...state, clips, captions, ...(state.markers ? { markers: state.markers.map((marker) => ({ ...marker, time: after(marker.time) })) } : {}) };
 }

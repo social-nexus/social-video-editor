@@ -41,6 +41,10 @@ O FFmpeg **não é distribuído com o editor**: a pessoa instala por conta próp
 
 A remoção de fundo usa o [BiRefNet lite](https://huggingface.co/ZhengPeng7/BiRefNet_lite) (licença MIT, de ZhengPeng7), na versão ONNX publicada por [onnx-community](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX). O arquivo foi adaptado para rodar em WebGPU pelo script [prepare_birefnet.py](apps/desktop/scripts/prepare_birefnet.py), sem alterar os pesos do modelo.
 
+## Modelo de IA baixado a pedido
+
+As legendas automáticas usam o [Whisper large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) (licença MIT, da OpenAI), na versão ONNX publicada por [onnx-community](https://huggingface.co/onnx-community/whisper-large-v3-turbo_timestamped). Ele não vem no instalador: o aplicativo baixa uma vez, quando a pessoa pede.
+
 ## Bibliotecas Rust
 
 As principais são Tauri, tauri-plugin-dialog, serde e serde_json, todas sob MIT ou Apache 2.0. A lista completa, com versões, está em [Cargo.lock](apps/desktop/src-tauri/Cargo.lock).

@@ -1,4 +1,4 @@
-import { Captions, Download, FileUp, Trash2 } from "lucide-react";
+import { Captions, Download, FileUp, Sparkles, Trash2 } from "lucide-react";
 import type { Caption, CaptionAnimation, CaptionHighlight, CaptionStyle } from "../types";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
@@ -88,6 +88,7 @@ export function CaptionOverlay({ captions, playhead, style, selectedId, onSelect
 type Props = {
   captions: Caption[];
   style: CaptionStyle;
+  onTranscribe: () => void;
   onImport: () => void;
   onExport: (format: CaptionFormat) => void;
   onShift: (delta: number) => void;
@@ -96,12 +97,13 @@ type Props = {
 };
 
 /** Cartão de legendas no painel de propriedades. */
-export default function CaptionsPanel({ captions, style, onImport, onExport, onShift, onClear, onStyleChange }: Props) {
+export default function CaptionsPanel({ captions, style, onTranscribe, onImport, onExport, onShift, onClear, onStyleChange }: Props) {
   const has = captions.length > 0;
   const [systemFonts, setSystemFonts] = useState<string[]>([]);
   useEffect(() => { if (has) void loadSystemFonts().then(setSystemFonts); }, [has]);
   return <div className="tools-card captions-card">
     <div className="tools-title"><Captions size={15} /> Legendas <small>{has ? `${captions.length} no projeto` : "nenhuma"}</small></div>
+    <button className="button primary speech-open" onClick={onTranscribe} title="Transcreve a fala neste computador, com o tempo de cada palavra"><Sparkles size={14} /> Criar legendas da fala</button>
     <div className="captions-actions">
       <button className="button secondary compact" onClick={onImport} title="Importar arquivo .srt ou .vtt"><FileUp size={13} /> Importar SRT/VTT</button>
       <button className="button secondary compact" onClick={() => onExport("srt")} disabled={!has}><Download size={13} /> SRT</button>
@@ -175,12 +177,12 @@ export default function CaptionsPanel({ captions, style, onImport, onExport, onS
         <label className="caption-setting check"><input type="checkbox" checked={style.outline} onChange={(event) => onStyleChange({ outline: event.target.checked })} /> Contorno preto</label>
         <label className="caption-setting check"><input type="checkbox" checked={style.uppercase} onChange={(event) => onStyleChange({ uppercase: event.target.checked })} /> Tudo em maiúsculas</label>
         <label className="caption-setting check"><input type="checkbox" checked={style.weight === "black"} onChange={(event) => onStyleChange({ weight: event.target.checked ? "black" : "bold" })} /> Letra extra forte</label>
-        {style.mode === "words" && <p className="captions-hint">O tempo de cada palavra é estimado pelo tamanho dela dentro da legenda.</p>}
+        {style.mode === "words" && captions.some((caption) => !caption.words) && <p className="captions-hint">Nas legendas importadas ou escritas à mão, o tempo de cada palavra é estimado. Em “Criar legendas da fala” ele é medido na voz.</p>}
       </div>
       <label className="caption-setting check"><input type="checkbox" checked={style.background} onChange={(event) => onStyleChange({ background: event.target.checked })} /> Fundo escuro atrás do texto</label>
       <label className="caption-setting check"><input type="checkbox" checked={style.visible} onChange={(event) => onStyleChange({ visible: event.target.checked })} /> Mostrar no preview</label>
       <button className="button secondary compact danger" onClick={onClear}><Trash2 size={13} /> Remover todas</button>
     </>}
-    {!has && <p className="captions-hint">Importe um .srt ou .vtt, ou dê duplo clique na faixa de legendas da timeline para criar uma.</p>}
+    {!has && <p className="captions-hint">Crie a partir da fala, importe um .srt ou .vtt, ou dê duplo clique na faixa de legendas da timeline para criar uma.</p>}
   </div>;
 }

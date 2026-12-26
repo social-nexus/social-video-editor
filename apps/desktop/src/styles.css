@@ -571,3 +571,26 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .voice-control { display: inline-flex; align-items: center; gap: 6px; }
 .voice-control .button.active { color: #5eead4; border-color: #2dd4bf66; }
 .voice-control em { font-style: normal; font-size: 10px; color: #a1a1aa; }
+
+/* Legendas automáticas */
+.speech-open { width: 100%; justify-content: center; margin-bottom: 8px; }
+.speech-modal { width: min(720px, 100%); max-height: calc(100vh - 48px); }
+.speech-body { display: flex; flex-direction: column; gap: 12px; padding: 14px 18px 2px; min-height: 0; }
+.speech-field { display: grid; grid-template-columns: 150px minmax(0, 1fr); align-items: center; gap: 10px; font-size: 12px; color: #d4d4d8; }
+.speech-field select { min-width: 0; background: #1f1f27; border: 1px solid #33333d; border-radius: 7px; color: #f4f4f5; padding: 7px 9px; font-size: 12px; }
+.speech-model { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid #33333d; border-radius: 9px; background: #15151b; font-size: 12px; line-height: 1.5; color: #c4c4cc; }
+.speech-model .export-bar { width: 100%; }
+.speech-message { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 70px; margin: 0; font-size: 12px; color: #c4c4cc; }
+.speech-hint { margin: 0; font-size: 11px; color: #8f8f9b; }
+.speech-note { display: flex; gap: 7px; margin: 0; font-size: 11px; line-height: 1.5; color: #fbbf24; }
+.speech-note svg { flex: none; margin-top: 2px; }
+.speech-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; font-size: 11px; color: #a1a1aa; }
+.speech-swap { display: flex; gap: 6px; margin-left: auto; }
+.speech-swap input { width: 110px; background: #1f1f27; border: 1px solid #33333d; border-radius: 6px; color: #f4f4f5; padding: 5px 8px; font-size: 11px; }
+.speech-list { display: flex; flex-direction: column; gap: 4px; min-height: 120px; max-height: 52vh; overflow-y: auto; padding-right: 4px; }
+.speech-row { display: grid; grid-template-columns: auto 72px minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.speech-row > .mono { font-size: 10px; color: #8f8f9b; }
+.speech-row input { min-width: 0; background: #1a1a21; border: 1px solid #2c2c35; border-radius: 6px; color: #f4f4f5; padding: 7px 9px; font-size: 13px; }
+.speech-row input:focus { border-color: var(--pink); outline: none; }
+.speech-row.unsure input { border-color: #a16207; background: #211d12; }
+.speech-row.playing > .mono { color: var(--orange); }

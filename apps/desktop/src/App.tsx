@@ -17,6 +17,9 @@ import { appSettings } from "./lib/settings";
 import { fileNameOf, formatSize, kindFromFileName, kindOfFile, MEDIA_EXTENSIONS, probeMediaDuration } from "./lib/media";
 import { useVoicePreparation } from "./lib/voiceStore";
 import { validVoice } from "./lib/voice";
+import SpeechDialog from "./components/SpeechDialog";
+import { placeCaptions, speechSources } from "./lib/speech";
+import { retimeCaption, validWordTimes } from "./lib/captionTimes";
 import SilenceDialog, { type SilenceCut } from "./components/SilenceDialog";
 import { applyCuts, linkedClips, timeAfterCuts } from "./lib/silence";
 import { groupClips, nudgeRoom, pasteCopies, placeClips, regroupAfterSplit, removeClips, renewGroups, ungroupClips } from "./lib/selection";
@@ -30,7 +33,7 @@ type PropsTab = "media" | "text" | EffectsSection | "audio" | "captions";
 import { makeMotion, MOTION_PRESETS, presetForIndex } from "./lib/effects";
 import { validAnimation } from "./lib/animations";
 import { validCaptionStyle } from "./lib/captionWords";
-import { defaultTracks, firstTrackFor, newTrack, trackEnd, trackKindFor, overlayTrack , clampTrackHeight, DEFAULT_TRACK_HEIGHT, trackHeight, validTrackHeight } from "./lib/tracks";
+import { trackLabel, defaultTracks, firstTrackFor, newTrack, trackEnd, trackKindFor, overlayTrack , clampTrackHeight, DEFAULT_TRACK_HEIGHT, trackHeight, validTrackHeight } from "./lib/tracks";
 import { emptyHistory, mapHistory, record, redo, undo, type History } from "./lib/history";
 import Timeline, { type TrackFlag } from "./components/Timeline";
 import ProgramMonitor from "./components/ProgramMonitor";
@@ -1495,6 +1498,7 @@ export default function App() {
   }
 
   // ---- Cortar silêncio -----------------------------------------------------------
+  const [speechOpen, setSpeechOpen] = useState(false);
   const [silenceClipId, setSilenceClipId] = useState<string | null>(null);
   const silenceClip = clips.find((clip) => clip.id === silenceClipId) ?? null;
   const silenceItem = silenceClip ? mediaOf(silenceClip.mediaId) : undefined;
@@ -1584,7 +1588,8 @@ export default function App() {
       if (next.end - next.start < 0.1) { setNotice("O fim da legenda precisa ser depois do início."); return current; }
       next.end = roundTime(next.end);
       if (next.start === target.start && next.end === target.end && next.text === target.text) return current;
-      return sortCaptions(current.map((caption) => caption.id === id ? next : caption));
+      const timed = retimeCaption(target, next);
+      return sortCaptions(current.map((caption) => caption.id === id ? timed : caption));
     });
   }
 
@@ -1648,6 +1653,15 @@ export default function App() {
     setNotice(`Legendas ${delta < 0 ? "adiantadas" : "atrasadas"} ${formatSeconds(Math.abs(delta))}s. Ctrl+Z desfaz.`);
   }
 
+  /** Legendas da transcrição, já revisadas: entram num passo só de desfazer. */
+  function applySpeech(fresh: Caption[], from: TimelineClip[]) {
+    editCaptions((current) => placeCaptions(current, fresh, from));
+    setSpeechOpen(false);
+    setSelectedCaptionId(null);
+    setPreviewMode("program");
+    setNotice(`${fresh.length} legenda(s) criada(s) a partir da fala. Ctrl+Z desfaz.`);
+  }
+
   function clearCaptions() {
     const count = timelineRef.current.captions.length;
     editCaptions(() => []);
@@ -1692,7 +1706,7 @@ export default function App() {
 
   // ---- Atalhos de teclado --------------------------------------------------------
   function handleShortcut(event: KeyboardEvent) {
-    if (assemblyOpen || exportOpen || unsaved || settingsOpen || silenceClipId) return;
+    if (assemblyOpen || exportOpen || unsaved || settingsOpen || silenceClipId || speechOpen) return;
     const ctrl = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
     // Atalhos de arquivo: valem também com o cursor num campo de texto.
@@ -1967,6 +1981,7 @@ export default function App() {
         if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || !text) return [];
         const x = Number(caption?.x), y = Number(caption?.y);
         return [{ id: typeof caption.id === "string" ? caption.id : crypto.randomUUID(), start, end, text,
+          ...validWordTimes(caption.words),
           ...(Number.isFinite(x) && Number.isFinite(y) ? { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) } : {}) }];
       }));
       setCaptionStyle(validCaptionStyle(data.captionStyle, DEFAULT_CAPTION_STYLE));
@@ -2204,7 +2219,7 @@ export default function App() {
       {propsTab === "text" && <TextPanel clip={selectedClip?.text ? selectedClip : null} locked={selectedClip ? isLocked(selectedClip.trackId) : false}
         onAdd={addText} onChange={updateClipText} onApplyTemplate={applyTextTemplate} onOpenAnimation={() => setPropsTab("animation")} />}
       {propsTab === "audio" && <MixerPanel tracks={tracks} onSetVolume={setTrackVolume} onToggle={toggleTrack} onSetDucking={setTrackDucking} />}
-      {propsTab === "captions" && <CaptionsPanel captions={captions} style={captionStyle} onImport={importCaptions} onExport={exportCaptions} onShift={shiftAllCaptions}
+      {propsTab === "captions" && <CaptionsPanel captions={captions} style={captionStyle} onTranscribe={() => { setPlaying(false); setSpeechOpen(true); }} onImport={importCaptions} onExport={exportCaptions} onShift={shiftAllCaptions}
         onClear={clearCaptions} onStyleChange={(change) => setCaptionStyle((style) => ({ ...style, ...change }))} />}
       <input ref={captionInputRef} hidden type="file" accept=".srt,.vtt" onChange={async (event) => {
         const file = event.target.files?.[0];
@@ -2414,6 +2429,8 @@ export default function App() {
       {cropTarget && <div className="modal-backdrop crop-backdrop"><div className="crop-modal">
         <CropEditor target={cropTarget} onCancel={() => setCropTarget(null)} onApply={(crop) => { applyCrop(cropTarget.clipId, crop); setCropTarget(null); }} />
       </div></div>}
+      {speechOpen && <SpeechDialog sources={speechSources(timeline, media, selectedClipId, (track) => trackLabel(track, tracks))} media={media}
+        replaced={(from) => captions.length - placeCaptions(captions, [], from).length} onApply={applySpeech} onClose={() => setSpeechOpen(false)} />}
       {silenceClip && silenceItem && <SilenceDialog clip={silenceClip} item={silenceItem} state={timeline} onApply={cutSilence} onClose={() => setSilenceClipId(null)} />}
       {recordOpen && <RecordPanel onBegin={beginRecording} onFinish={finishRecording} onAbort={abortRecording} onClose={() => setRecordOpen(false)} />}
       {exportOpen && <ExportDialog state={timeline} media={media} captionStyle={captionStyle} ratio={ratio} projectName={projectName}

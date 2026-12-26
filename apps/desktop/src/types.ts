@@ -193,6 +193,8 @@ export type Caption = {
   id: string; start: number; end: number; text: string;
   /** Posição própria (arrastada só esta): centro do bloco em frações do quadro. Ausente = a do estilo. */
   x?: number; y?: number;
+  /** Quando cada palavra começa, em segundos a partir do início da legenda (medido na transcrição). Ausente = estimado. */
+  words?: number[];
 };
 
 /** Aparência das legendas no preview (e, no futuro, na exportação). */

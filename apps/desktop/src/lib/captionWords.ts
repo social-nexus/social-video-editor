@@ -18,16 +18,22 @@ function wordWeight(text: string) {
 }
 
 /**
- * Divide a legenda em palavras e distribui o tempo pelo tamanho de cada uma.
- * É uma estimativa: com transcrição (Whisper) o tempo de cada palavra viria exato.
+ * Divide a legenda em palavras. Transcrita aqui, cada palavra começa quando é falada; nas outras (SRT, escritas
+ * à mão) o tempo é estimado pelo tamanho de cada uma.
  */
-export function captionWords(caption: Pick<Caption, "start" | "end" | "text">): CaptionWord[] {
+export function captionWords(caption: Pick<Caption, "start" | "end" | "text" | "words">): CaptionWord[] {
   const tokens: { text: string; lineBreakBefore: boolean }[] = [];
   caption.text.split("\n").forEach((line, lineIndex) => {
     line.split(/\s+/).filter(Boolean).forEach((text, wordIndex) =>
       tokens.push({ text, lineBreakBefore: lineIndex > 0 && wordIndex === 0 }));
   });
   if (!tokens.length) return [];
+  const times = caption.words;
+  if (times?.length === tokens.length) {
+    // Emendadas: cada palavra fica até a próxima começar, e a primeira aparece junto com a legenda.
+    const at = (index: number) => index === 0 ? caption.start : index >= tokens.length ? caption.end : Math.min(caption.end, caption.start + times[index]);
+    return tokens.map((token, index) => ({ ...token, start: at(index), end: at(index + 1) }));
+  }
   const weights = tokens.map((token) => wordWeight(token.text));
   const total = weights.reduce((sum, weight) => sum + weight, 0);
   const span = caption.end - caption.start;

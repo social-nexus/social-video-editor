@@ -17,9 +17,9 @@ A ordem pode mudar conforme o uso. Cada item é testado sozinho antes do próxim
 
 ### 0.4 — Legendas automáticas
 
-- [ ] Transcrever a narração com IA, no próprio computador.
-- [ ] Tempo exato de cada palavra nas legendas palavra por palavra.
-- [ ] Revisar e corrigir o texto antes de usar.
+- [x] Transcrever a narração com IA, no próprio computador.
+- [x] Tempo exato de cada palavra nas legendas palavra por palavra.
+- [x] Revisar e corrigir o texto antes de usar.
 
 ### 0.5 — Keyframes
 

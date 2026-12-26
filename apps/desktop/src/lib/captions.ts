@@ -1,4 +1,5 @@
 import type { Caption } from "../types";
+import { retimeCaption } from "./captionTimes";
 import { MIN_CLIP_DURATION, roundTime } from "./time";
 
 export type CaptionFormat = "srt" | "vtt";
@@ -94,7 +95,7 @@ export function shiftCaptions(captions: Caption[], delta: number): Caption[] {
   return captions.flatMap((caption) => {
     const start = roundTime(Math.max(0, caption.start + delta));
     const end = roundTime(caption.end + delta);
-    return end - start >= MIN_CLIP_DURATION ? [{ ...caption, start, end }] : [];
+    return end - start >= MIN_CLIP_DURATION ? [retimeCaption(caption, { ...caption, start, end })] : [];
   });
 }
 
