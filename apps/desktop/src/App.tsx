@@ -14,6 +14,7 @@ import { DEFAULT_CAPTION_STYLE } from "./types";
 import { formatSeconds, formatTimecode, roundTime } from "./lib/time";
 import { appSettings } from "./lib/settings";
 import { fileNameOf, formatSize, kindFromFileName, kindOfFile, MEDIA_EXTENSIONS, probeMediaDuration } from "./lib/media";
+import { nudgeRoom, pasteCopies, placeClips, removeClips } from "./lib/selection";
 import { clipEnd, sourceDurationOf, splitClip, rippleFollowers, shiftClips , changeClipSpeed, clipSpeed } from "./lib/timeline";
 import { clampFade, formatPercent } from "./lib/audio";
 import { formatCaptions, newCaptionAt, parseCaptions, shiftCaptions, sortCaptions, type CaptionFormat } from "./lib/captions";
@@ -24,7 +25,7 @@ type PropsTab = "media" | "text" | EffectsSection | "audio" | "captions";
 import { makeMotion, MOTION_PRESETS, presetForIndex } from "./lib/effects";
 import { validAnimation } from "./lib/animations";
 import { validCaptionStyle } from "./lib/captionWords";
-import { defaultTracks, firstTrackFor, freeBounds, newTrack, overwriteRange, trackEnd, trackKindFor, overlayTrack , clampTrackHeight, DEFAULT_TRACK_HEIGHT, trackHeight, validTrackHeight } from "./lib/tracks";
+import { defaultTracks, firstTrackFor, newTrack, trackEnd, trackKindFor, overlayTrack , clampTrackHeight, DEFAULT_TRACK_HEIGHT, trackHeight, validTrackHeight } from "./lib/tracks";
 import { emptyHistory, mapHistory, record, redo, undo, type History } from "./lib/history";
 import Timeline, { type TrackFlag } from "./components/Timeline";
 import ProgramMonitor from "./components/ProgramMonitor";
@@ -93,7 +94,9 @@ export default function App() {
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
   const [captionStyle, setCaptionStyle] = useState<CaptionStyle>(DEFAULT_CAPTION_STYLE);
   const captionInputRef = useRef<HTMLInputElement>(null);
-  const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  /** Clipes selecionados na timeline (o último é o de partida do Shift + clique). */
+  const [selection, setSelection] = useState<string[]>([]);
+  const setSelectedClipId = (id: string | null) => setSelection(id ? [id] : []);
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [projectName, setProjectName] = useState("Projeto sem título");
@@ -245,6 +248,9 @@ export default function App() {
   const [cleanToken, setCleanToken] = useState(0);
   const [savedKey, setSavedKey] = useState<string | null>(null);
   const { tracks, clips, captions } = timeline;
+  const selectedIds = useMemo(() => { const existing = new Set(clips.map((clip) => clip.id)); return selection.filter((id) => existing.has(id)); }, [selection, clips]);
+  /** O clipe selecionado, quando é um só: os ajustes de clipe valem para ele. */
+  const selectedClipId = selectedIds.length === 1 ? selectedIds[0] : null;
 
   // Histórico de edições da timeline (trilhas + clipes). Os refs guardam o valor mais recente
   // para que várias edições no mesmo ciclo (e os atalhos de teclado) não usem estado antigo.
@@ -255,7 +261,7 @@ export default function App() {
   historyRef.current = history;
   const playheadRef = useRef(playhead);
   playheadRef.current = playhead;
-  const clipboardRef = useRef<TimelineClip | null>(null);
+  const clipboardRef = useRef<TimelineClip[]>([]);
   /** Última edição "contínua" (arrastar um volume): edições seguidas com a mesma chave viram um só passo de desfazer. */
   const lastMergeRef = useRef<{ key: string; at: number } | null>(null);
 
@@ -392,7 +398,7 @@ export default function App() {
     setTimelineNow(withoutMedia(timelineRef.current));
     applyHistory(mapHistory(historyRef.current, withoutMedia));
     setMedia((current) => current.filter((entry) => entry.id !== item.id));
-    if (clipboardRef.current?.mediaId === item.id) clipboardRef.current = null;
+    clipboardRef.current = clipboardRef.current.filter((clip) => clip.mediaId !== item.id);
     if (selectedId === item.id) setSelectedId(null);
     if (selectedClip?.mediaId === item.id) setSelectedClipId(null);
     setNotice("Arquivo removido da biblioteca e da timeline.");
@@ -512,6 +518,19 @@ export default function App() {
     if (item) setSelectedId(item.id);
     setSelectedClipId(clip.id);
     setPreviewMode("program");
+  }
+
+  /** Seleção múltipla (Ctrl/Shift + clique, retângulo, Ctrl+A). */
+  function selectTimelineClips(ids: string[]) {
+    if (ids.length === 1) { selectTimelineClip(timelineRef.current.clips.find((clip) => clip.id === ids[0]) ?? null); return; }
+    setSelection(ids);
+    if (ids.length) { setSelectedCaptionId(null); setPreviewMode("program"); }
+  }
+
+  function selectAllClips() {
+    const ids = timelineRef.current.clips.filter((clip) => !isLocked(clip.trackId)).map((clip) => clip.id);
+    selectTimelineClips(ids);
+    setNotice(ids.length ? `${ids.length} clipe(s) selecionado(s).` : "Não há clipes em trilhas destravadas.");
   }
 
   function addToTimeline(item: MediaItem) {
@@ -1287,11 +1306,26 @@ export default function App() {
 
   /** Coloca um clipe em [start, fim) de uma trilha, sobrescrevendo o que estiver embaixo. */
   function placeClip(current: TimelineClip[], clip: TimelineClip) {
-    const others = current.filter((entry) => entry.id !== clip.id);
-    const cleared = overwriteRange(others, clip.trackId, clip.start, clipEnd(clip), hasSource);
-    const touched = others.filter((entry) => entry.trackId === clip.trackId && entry.start < clipEnd(clip) && clipEnd(entry) > clip.start).length;
+    return placeAll(current, [clip]);
+  }
+
+  function placeAll(current: TimelineClip[], placed: TimelineClip[]) {
+    const { clips: next, touched } = placeClips(current, placed, hasSource);
     if (touched) setNotice(`${touched} clipe(s) sobrescrito(s) na trilha. Use Ctrl+Z para desfazer.`);
-    return [...cleared, clip];
+    return next;
+  }
+
+  /** Fim de um arraste com vários clipes. */
+  function moveClips(moved: TimelineClip[]) {
+    editClips((current) => {
+      const place = new Map(moved.map((clip) => [clip.id, clip]));
+      const next = current.flatMap((clip) => {
+        const to = place.get(clip.id);
+        return to && !isLocked(clip.trackId) && !isLocked(to.trackId) ? [{ ...clip, start: to.start, trackId: to.trackId }] : [];
+      });
+      if (next.every((clip) => { const old = current.find((entry) => entry.id === clip.id)!; return old.start === clip.start && old.trackId === clip.trackId; })) return current;
+      return placeAll(current, next);
+    });
   }
 
   function moveClip(clipId: string, geometry: ClipGeometry, trackId: string) {
@@ -1314,12 +1348,26 @@ export default function App() {
     if (selectedClipId === clipId) setSelectedClipId(null);
   }
 
+  /** Clipes selecionados que dá para editar (fora de trilhas travadas). */
+  const editableSelection = () => {
+    const ids = new Set(selectedIds);
+    return timelineRef.current.clips.filter((clip) => ids.has(clip.id) && !isLocked(clip.trackId));
+  };
+
+  function removeSelected() {
+    const targets = editableSelection();
+    if (!targets.length) { if (selectedIds.length) setNotice("Esta trilha está travada. Destrave para remover o clipe."); return; }
+    editClips((current) => removeClips(current, new Set(targets.map((clip) => clip.id)), ripple));
+    setSelection([]);
+    if (targets.length > 1) setNotice(`${targets.length} clipes removidos. Ctrl+Z desfaz.`);
+  }
+
   /** Divide o clipe selecionado no playhead; sem seleção, divide todos os clipes sob o playhead (exceto em trilhas travadas). */
   function splitAtPlayhead() {
     const current = timelineRef.current.clips;
     const at = playheadRef.current;
-    const selectedClip = current.find((clip) => clip.id === selectedClipId);
-    const candidates = (selectedClip ? [selectedClip] : current.filter((clip) => clip.start < at && clipEnd(clip) > at))
+    const chosen = current.filter((clip) => selectedIds.includes(clip.id));
+    const candidates = (chosen.length ? chosen : current.filter((clip) => clip.start < at && clipEnd(clip) > at))
       .filter((clip) => !isLocked(clip.trackId));
     const targets = new Set(candidates.map((clip) => clip.id));
     let splits = 0;
@@ -1331,51 +1379,55 @@ export default function App() {
       return parts;
     });
     if (!splits) {
-      setNotice(selectedClip ? "Posicione o playhead dentro do clipe selecionado (e destravado) para dividir." : "Não há clipe sob o playhead para dividir.");
+      setNotice(chosen.length ? "Posicione o playhead dentro do clipe selecionado (e destravado) para dividir." : "Não há clipe sob o playhead para dividir.");
       return;
     }
     editClips(() => next);
     setNotice(splits === 1 ? "Clipe dividido no playhead." : `${splits} clipes divididos no playhead.`);
   }
 
-  /** Cria uma cópia do clipe selecionado no fim da trilha dele. */
+  /** Copia os clipes selecionados para o fim das trilhas deles (vários mantêm a distância entre si). */
   function duplicateSelected() {
-    const clip = timelineRef.current.clips.find((entry) => entry.id === selectedClipId);
-    if (!clip) { setNotice("Selecione um clipe para duplicar."); return; }
-    if (isLocked(clip.trackId)) { setNotice("Esta trilha está travada."); return; }
-    const copy: TimelineClip = { ...clip, id: crypto.randomUUID(), start: roundTime(trackEnd(timelineRef.current.clips, clip.trackId)) };
-    editClips((current) => [...current, copy]);
-    setSelectedClipId(copy.id);
-    setNotice("Clipe duplicado no fim da trilha.");
+    if (!selectedIds.length) { setNotice("Selecione um clipe para duplicar."); return; }
+    const targets = editableSelection();
+    if (!targets.length) { setNotice("Esta trilha está travada."); return; }
+    const end = Math.max(...targets.map((clip) => trackEnd(timelineRef.current.clips, clip.trackId)));
+    const first = Math.min(...targets.map((clip) => clip.start));
+    const copies = targets.map((clip): TimelineClip => ({ ...clip, id: crypto.randomUUID(), start: roundTime(clip.start - first + end) }));
+    editClips((current) => [...current, ...copies]);
+    setSelection(copies.map((clip) => clip.id));
+    setNotice(copies.length > 1 ? `${copies.length} clipes duplicados no fim das trilhas.` : "Clipe duplicado no fim da trilha.");
   }
 
   function copySelected() {
-    const clip = timelineRef.current.clips.find((entry) => entry.id === selectedClipId);
-    if (!clip) { setNotice("Selecione um clipe para copiar."); return; }
-    clipboardRef.current = clip;
-    setNotice("Clipe copiado. Use Ctrl+V para colar no playhead.");
+    const copied = timelineRef.current.clips.filter((clip) => selectedIds.includes(clip.id));
+    if (!copied.length) { setNotice("Selecione um clipe para copiar."); return; }
+    clipboardRef.current = copied;
+    setNotice(copied.length > 1 ? `${copied.length} clipes copiados. Use Ctrl+V para colar no playhead.` : "Clipe copiado. Use Ctrl+V para colar no playhead.");
   }
 
-  /** Cola no playhead, na trilha original (ou na primeira compatível), sobrescrevendo o que houver ali. */
+  /** Cola no playhead, nas trilhas originais (ou em outras do mesmo tipo), sobrescrevendo o que houver ali. */
   function pasteAtPlayhead() {
-    const clip = clipboardRef.current;
-    const item = clip ? mediaOf(clip.mediaId) : undefined;
-    if (!clip || !item) { setNotice("Nada para colar."); return; }
-    const { tracks: currentTracks } = timelineRef.current;
-    const original = currentTracks.find((track) => track.id === clip.trackId && !track.locked);
-    const track = original ?? firstTrackFor(currentTracks, trackKindFor(item.kind));
-    if (!track) { setNotice("Não há trilha destravada para colar."); return; }
-    const copy: TimelineClip = { ...clip, id: crypto.randomUUID(), trackId: track.id, start: roundTime(playheadRef.current) };
-    editClips((current) => placeClip(current, copy));
-    setSelectedClipId(copy.id);
+    const copied = clipboardRef.current.flatMap((clip) => {
+      const item = mediaOf(clip.mediaId);
+      return clip.text || item ? [{ clip, kind: clip.text ? "video" as const : trackKindFor(item!.kind) }] : [];
+    });
+    if (!copied.length) { setNotice("Nada para colar."); return; }
+    const pasted = pasteCopies(copied, timelineRef.current.tracks, playheadRef.current);
+    setNotice(copied.length > 1 ? `${copied.length} clipes colados no playhead.` : "Clipe colado no playhead.");
+    editTimeline((state) => ({ ...state, tracks: pasted.tracks, clips: placeAll(state.clips, pasted.clips) }));
+    setSelection(pasted.clips.map((clip) => clip.id));
+    setSelectedCaptionId(null);
   }
 
+  /** Empurra a seleção; para quando o primeiro clipe encosta num vizinho. */
   function nudgeSelected(delta: number) {
-    const clip = timelineRef.current.clips.find((entry) => entry.id === selectedClipId);
-    if (!clip) return;
-    const { minStart, maxEnd } = freeBounds(clip, timelineRef.current.clips);
-    const start = Math.min(Math.max(clip.start + delta, minStart), maxEnd - clip.duration);
-    updateClip(clip.id, { start: roundTime(Math.max(0, start)) });
+    const ids = new Set(editableSelection().map((clip) => clip.id));
+    if (!ids.size) return;
+    editClips((current) => {
+      const room = nudgeRoom(current, ids, delta);
+      return Math.abs(room) < 1e-6 ? current : shiftClips(current, ids, room);
+    });
   }
 
   // ---- Trilhas -------------------------------------------------------------------
@@ -1553,10 +1605,11 @@ export default function App() {
     else if (ctrl && (key === "y" || (key === "z" && event.shiftKey))) redoEdit();
     else if (ctrl && key === "d") duplicateSelected();
     else if (ctrl && key === "c") copySelected();
+    else if (ctrl && key === "a") selectAllClips();
     else if (ctrl && key === "v") pasteAtPlayhead();
     else if (ctrl) return;
     else if (key === " ") togglePlay();
-    else if (key === "delete" || key === "backspace") { if (selectedCaptionId) removeCaption(selectedCaptionId); else if (selectedClipId) removeClip(selectedClipId); }
+    else if (key === "delete" || key === "backspace") { if (selectedCaptionId) removeCaption(selectedCaptionId); else removeSelected(); }
     else if (key === "s") splitAtPlayhead();
     else if (key === "r") toggleRipple();
     else if (key === "arrowleft" && event.altKey) nudgeSelected(-step);
@@ -1653,7 +1706,7 @@ export default function App() {
     setSelectedId(null);
     setTimelineNow({ tracks: defaultTracks(), clips: [], captions: [] });
     applyHistory(emptyHistory());
-    clipboardRef.current = null;
+    clipboardRef.current = [];
     setSelectedClipId(null);
     setSelectedCaptionId(null);
     setCaptionStyle(DEFAULT_CAPTION_STYLE);
@@ -1804,7 +1857,7 @@ export default function App() {
       setTimelineNow({ tracks: restoredTracks, clips: restoredClips, captions: restoredCaptions });
       setSelectedCaptionId(null);
       applyHistory(emptyHistory());
-      clipboardRef.current = null;
+      clipboardRef.current = [];
       setSelectedClipId(null);
       setPlaying(false);
       setPlayhead(0);
@@ -2029,8 +2082,8 @@ export default function App() {
         visualClipCount={clips.filter((clip) => !isLocked(clip.trackId) && mediaOf(clip.mediaId)?.kind !== "audio").length}
         onApplyColorAll={applyColorToAll} onApplyLutAll={applyLutToAll} onApplyBackdropAll={applyBackdropToAll} onNotice={setNotice} onOpenCrop={(clipId) => void openCropEditor(clipId)}
         media={(() => { const item = mediaOf(visualClip.mediaId); return item && !item.missing && item.url && (item.kind === "image" || item.kind === "video") ? item : null; })()} />
-        : <div className="properties-empty"><Clapperboard size={25} /><strong>Nenhum clipe selecionado</strong>
-          <span>Clique num clipe de imagem ou vídeo na timeline (ou no preview) para ajustar {propsTab === "frame" ? "o enquadramento" : propsTab === "color" ? "a cor" : propsTab === "animation" ? "a animação" : "a transição"}.</span></div>)}
+        : <div className="properties-empty"><Clapperboard size={25} /><strong>{selectedIds.length > 1 ? `${selectedIds.length} clipes selecionados` : "Nenhum clipe selecionado"}</strong>
+          <span>{selectedIds.length > 1 ? "Os ajustes valem para um clipe por vez. " : ""}Clique num clipe de imagem ou vídeo na timeline (ou no preview) para ajustar {propsTab === "frame" ? "o enquadramento" : propsTab === "color" ? "a cor" : propsTab === "animation" ? "a animação" : "a transição"}.</span></div>)}
       {propsTab === "text" && <TextPanel clip={selectedClip?.text ? selectedClip : null} locked={selectedClip ? isLocked(selectedClip.trackId) : false}
         onAdd={addText} onChange={updateClipText} onApplyTemplate={applyTextTemplate} onOpenAnimation={() => setPropsTab("animation")} />}
       {propsTab === "audio" && <MixerPanel tracks={tracks} onSetVolume={setTrackVolume} onToggle={toggleTrack} onSetDucking={setTrackDucking} />}
@@ -2167,7 +2220,12 @@ export default function App() {
             onAddCaption={addCaptionAt}
             onRemoveCaption={removeCaption}
             onToggleCaptions={() => setCaptionStyle((style) => ({ ...style, visible: !style.visible }))}
-            selectedClipId={selectedClipId}
+            selectedIds={selectedIds}
+            onSelectClips={selectTimelineClips}
+            onMoveClips={moveClips}
+            onRemoveSelected={removeSelected}
+            onCopy={copySelected}
+            onNudge={nudgeSelected}
             playhead={playhead}
             ratio={ratio}
             canAddClip={Boolean(selected)}

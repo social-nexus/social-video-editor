@@ -8,7 +8,7 @@ A ordem pode mudar conforme o uso. Cada item é testado sozinho antes do próxim
 
 ### 0.3 — Edição rápida
 
-- [ ] Selecionar vários clipes: mover, apagar, copiar e duplicar juntos.
+- [x] Selecionar vários clipes: mover, apagar, copiar e duplicar juntos.
 - [ ] Agrupar e desagrupar clipes.
 - [ ] Marcadores na timeline, com nome e cor.
 - [ ] Corte automático de silêncio, com ajuste e prévia antes de aplicar.
