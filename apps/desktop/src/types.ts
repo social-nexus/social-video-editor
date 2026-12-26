@@ -74,6 +74,8 @@ export type TimelineClip = {
   blur?: number;
   /** Fundo desfocado: a própria mídia ampliada preenche as sobras do quadro (0–1 = força). Ausente = desligado. */
   backdrop?: number;
+  /** Modo de mesclagem com o que está embaixo. Ausente = normal. */
+  blend?: BlendMode;
   /** Efeito contínuo (repete enquanto o clipe está na tela). Ausente = nenhum. */
   loop?: ClipLoop;
   /** Corte: o pedaço da mídia que aparece (frações da mídia). Ausente = inteira. */
@@ -86,6 +88,9 @@ export type TimelineClip = {
 
 /** Corte de um clipe: canto de cima à esquerda (x, y) e tamanho (w, h), em frações da mídia original. */
 export type ClipCrop = { x: number; y: number; w: number; h: number };
+
+export type BlendMode = "multiply" | "darken" | "color-burn" | "screen" | "lighten" | "color-dodge" | "add"
+  | "overlay" | "soft-light" | "hard-light" | "difference";
 
 /** LUT: arquivo .cube (o projeto guarda o caminho), nome mostrado e intensidade (0–1). */
 export type ClipLut = { path: string; name: string; strength: number };

@@ -11,6 +11,7 @@ import { loopFades } from "./loops";
 import { chromaFilters } from "./chroma";
 import { cropFilter, isFullCrop } from "./crop";
 import { lutFilters } from "./lut";
+import { blendFilters } from "./blend";
 import { backdropFilters, blurFilters, blurSigma } from "./blur";
 
 /** Qualidade da exportação (CRF do x264: menor = melhor e maior). */
@@ -185,7 +186,7 @@ export function buildRenderPlan(
     else inputs.push("-ss", num(clip.inPoint), "-t", num(visible * speed + 0.5), "-i", item.path);
 
     if (showsImage) {
-      const label = `v${overlays}`;
+      let label = `v${overlays}`;
       // Máquina de escrever: a sequência acaba no texto inteiro, que fica parado até o fim.
       const timing = textRender?.rate
         ? `setpts=PTS-STARTPTS,fps=${fps},tpad=stop_mode=clone:stop_duration=${num(visible)},trim=duration=${num(visible)}`
@@ -230,7 +231,9 @@ export function buildRenderPlan(
       // Ken Burns e entrada/saída: em resolução dobrada (até 1080p) para o movimento não tremer.
       const factor = width * height <= 1920 * 1080 ? 2 : 1;
       // Com fundo desfocado, a mídia pronta (pl) ainda vai por cima dele antes de entrar na montagem.
-      const finish = backdrop ? `[pl${overlays}]` : `,setpts=PTS+${num(clip.start)}/TB[${label}]`;
+      // Mesclagem com posição: a camada também vira um quadro inteiro (transparente em volta) antes de misturar.
+      const framed = !backdrop && Boolean(clip.blend && placed && (placed.x !== "0" || placed.y !== "0"));
+      const finish = backdrop || framed ? `[pl${overlays}]` : `,setpts=PTS+${num(clip.start)}/TB[${label}]`;
       if (!placed) chains.push(`${prepared},nullsink`);
       else if (!transform) chains.push(`${prepared}${place}${finish}`);
       else {
@@ -248,8 +251,17 @@ export function buildRenderPlan(
           ? `[bk${overlays}][pl${overlays}]overlay=x='${placed.x}':y='${placed.y}':eof_action=pass,setpts=PTS+${num(clip.start)}/TB[${label}]`
           : `[bk${overlays}]setpts=PTS+${num(clip.start)}/TB[${label}]`);
       }
+      if (framed) {
+        chains.push(`color=c=black@0:s=${width}x${height}:r=${fps}:d=${num(visible)},format=yuva420p[bk${overlays}]`);
+        chains.push(`[bk${overlays}][pl${overlays}]overlay=x='${placed!.x}':y='${placed!.y}':eof_action=pass,setpts=PTS+${num(clip.start)}/TB[${label}]`);
+      }
+      if (clip.blend) {
+        chains.push(...blendFilters(clip.blend, current, label, String(overlays), num(clip.start), num(clip.start + visible)));
+        current = `bu${overlays}`;
+        label = `bl${overlays}`;
+      }
       const next = `o${overlays}`;
-      const at = backdrop || !placed || (placed.x === "0" && placed.y === "0") ? "" : `x='${placed.x}':y='${placed.y}':`;
+      const at = backdrop || framed || !placed || (placed.x === "0" && placed.y === "0") ? "" : `x='${placed.x}':y='${placed.y}':`;
       const overlay = `overlay=${at}eof_action=pass:enable='between(t,${num(clip.start)},${num(clip.start + visible)})'`;
       const transitionPlanes = transition ? transitionBlendExprs(transition.transition.type, clip.start, transition.transition.duration) : null;
       const transitionBlends = Boolean(transitionPlanes && transitionPlanes.some((plane) => plane !== "A"));

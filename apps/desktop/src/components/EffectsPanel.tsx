@@ -4,8 +4,9 @@ import { appSettings } from "../lib/settings";
 import { makeTransition, MAX_TRANSITION_DURATION, MIN_TRANSITION_DURATION, TRANSITION_TYPES } from "../lib/transitions";
 import { Clapperboard, Crop, Move, Palette, Shuffle, Sparkles } from "lucide-react";
 import { cleanColor, COLOR_FIELDS, COLOR_PRESETS, isNeutralColor, matchingColorPreset, NEUTRAL_COLOR } from "../lib/color";
-import type { ClipChroma, ClipCrop, ClipLoop, ClipLut, LoopType } from "../types";
+import type { BlendMode, ClipChroma, ClipCrop, ClipLoop, ClipLut, LoopType } from "../types";
 import { cleanStrength } from "../lib/lut";
+import { BLEND_MODES, validBlend } from "../lib/blend";
 import { cleanAmount, DEFAULT_BACKDROP } from "../lib/blur";
 import { forgetLut, loadLut, pickLut, recentLuts } from "../lib/lutStore";
 import { CHROMA_SWATCHES, cleanChroma, DEFAULT_CHROMA } from "../lib/chroma";
@@ -17,7 +18,7 @@ import type { AnimationType, ClipAnimation, ClipColor, ClipFit, ClipMotion, Moti
 import { ANIMATION_TYPES, DEFAULT_ANIMATION_DURATION, effectiveAnimations, makeAnimation, MAX_ANIMATION_DURATION, MIN_ANIMATION_DURATION } from "../lib/animations";
 import { DEFAULT_FIT, DEFAULT_INTENSITY, makeMotion, MOTION_PRESETS } from "../lib/effects";
 
-export type EffectsChange = { blur?: number | null; backdrop?: number | null; lut?: ClipLut | null; crop?: ClipCrop | null; chroma?: ClipChroma | null; loop?: ClipLoop | null; motion?: ClipMotion | null; fit?: ClipFit; animIn?: ClipAnimation | null; animOut?: ClipAnimation | null; placement?: ClipPlacement | null; transition?: ClipTransition | null; color?: ClipColor | null };
+export type EffectsChange = { blend?: BlendMode | null; blur?: number | null; backdrop?: number | null; lut?: ClipLut | null; crop?: ClipCrop | null; chroma?: ClipChroma | null; loop?: ClipLoop | null; motion?: ClipMotion | null; fit?: ClipFit; animIn?: ClipAnimation | null; animOut?: ClipAnimation | null; placement?: ClipPlacement | null; transition?: ClipTransition | null; color?: ClipColor | null };
 export type ApplyAllOptions = { choice: MotionPreset | "alternate"; intensity: number; smooth: boolean; fit: ClipFit | null };
 /** Qual parte do clipe o painel mostra (cada uma é uma mini-aba em Propriedades). */
 export type EffectsSection = "frame" | "color" | "animation" | "transition";
@@ -173,6 +174,12 @@ export default function EffectsPanel(props: Props) {
         {clip.crop && <button className="link-button" onClick={() => onChange(clip.id, { crop: null })}>Tirar</button>}
       </div>}
       <BlurFields {...props} />
+      <label className="caption-setting"><span>Mesclagem</span>
+        <select value={clip.blend ?? ""} title="Como este clipe se mistura com as trilhas de baixo" onChange={(event) => onChange(clip.id, { blend: validBlend(event.target.value) })}>
+          <option value="">Normal</option>
+          {BLEND_MODES.map((mode) => <option key={mode.id} value={mode.id}>{mode.label}</option>)}
+        </select></label>
+      {clip.blend && <p className="captions-hint">Mistura com o que está nas trilhas de baixo. Sem nada embaixo, mistura com o preto.</p>}
       <label className="caption-setting"><span>Movimento</span>
         <select value={preset} onChange={(event) => setMotion(event.target.value as MotionPreset)}>
           {MOTION_PRESETS.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}

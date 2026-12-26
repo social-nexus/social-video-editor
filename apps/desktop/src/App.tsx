@@ -51,6 +51,7 @@ import { AUTOSAVE_DELAY_MS, newAutosaveId, readRecovery, withAutosaveMeta, type 
 import { validColor } from "./lib/color";
 import { validLut } from "./lib/lut";
 import { validAmount } from "./lib/blur";
+import { validBlend } from "./lib/blend";
 import { DEFAULT_DUCKING, validDucking } from "./lib/audio";
 import { makeTransition, mixTransitions, previousAdjacent, validTransition } from "./lib/transitions";
 import { endDrag, moveDrag, resolveDrop, type DragPayload, type DropSpot } from "./lib/dragMedia";
@@ -842,6 +843,7 @@ export default function App() {
       if (change.placement !== undefined) { if (change.placement) next.placement = change.placement; else delete next.placement; }
       if (change.transition !== undefined) { if (change.transition) next.transition = change.transition; else delete next.transition; }
       if (change.color !== undefined) { if (change.color) next.color = change.color; else delete next.color; }
+      if (change.blend !== undefined) { if (change.blend) next.blend = change.blend; else delete next.blend; }
       if (change.blur !== undefined) { if (change.blur) next.blur = change.blur; else delete next.blur; }
       if (change.backdrop !== undefined) { if (change.backdrop) next.backdrop = change.backdrop; else delete next.backdrop; }
       if (change.lut !== undefined) { if (change.lut) next.lut = change.lut; else delete next.lut; }
@@ -1765,6 +1767,7 @@ export default function App() {
           ...(text ? { text } : {}),
           ...(validLoop(clip.loop) ? { loop: validLoop(clip.loop)! } : {}),
           ...(!text && validChroma(clip.chroma) ? { chroma: validChroma(clip.chroma)! } : {}),
+          ...(validBlend(clip.blend) ? { blend: validBlend(clip.blend)! } : {}),
           ...(validAmount(clip.blur) ? { blur: validAmount(clip.blur)! } : {}),
           ...(!text && validAmount(clip.backdrop) ? { backdrop: validAmount(clip.backdrop)! } : {}),
           ...(!text && validLut(clip.lut) ? { lut: validLut(clip.lut)! } : {}),

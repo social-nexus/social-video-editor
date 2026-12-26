@@ -19,6 +19,7 @@ import { useLuts } from "../lib/lutStore";
 import { readableUrl } from "../lib/chromaSource";
 import { croppedAspect, cropViewBox, FULL_CROP } from "../lib/crop";
 import { blurSigma } from "../lib/blur";
+import { blendCss } from "../lib/blend";
 import GifCanvas from "./GifCanvas";
 
 const isGifItem = (item: MediaItem) => /\.gif$/i.test(item.path ?? item.name);
@@ -168,7 +169,7 @@ function backdropSize(amount: number, frame: { width: number; height: number }) 
  * Fundo desfocado: copia o que a camada está mostrando (imagem, vídeo, GIF, já com chroma key e LUT)
  * para um canvas pequeno atrás dela, preenchendo o quadro, e desfoca ali mesmo (leve enquanto o vídeo toca).
  */
-function WithBackdrop({ clip, size, style, opacity, children }: { clip: TimelineClip; size: { width: number; height: number }; style: CSSProperties; opacity: number; children: ReactNode }) {
+function WithBackdrop({ clip, size, style, opacity, blend, children }: { clip: TimelineClip; blend?: CSSProperties; size: { width: number; height: number }; style: CSSProperties; opacity: number; children: ReactNode }) {
   const groupRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { width, height } = size;
@@ -206,7 +207,7 @@ function WithBackdrop({ clip, size, style, opacity, children }: { clip: Timeline
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
   }, [look, width, height]); // eslint-disable-line react-hooks/exhaustive-deps
-  return <div ref={groupRef} className="preview-backdrop-group" style={opacity < 1 ? { opacity } : undefined}>
+  return <div ref={groupRef} className="preview-backdrop-group" style={{ ...blend, ...(opacity < 1 ? { opacity } : {}) }}>
     <canvas ref={canvasRef} className="preview-backdrop" width={width} height={height} style={style} />
     {children}
   </div>;
@@ -578,7 +579,10 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
       const effects: PixelEffects = { chroma: clip.text ? undefined : clip.chroma, lut: lutOf(clip), lutStrength: clip.lut?.strength };
       const isGif = isGifItem(item);
       const keyedUrl = !isGif && (effects.chroma || effects.lut) ? readable.get(item.id) ?? null : null;
-      const content = <div className="preview-layer" style={{ transform: placementTransform(layerPlacement) }}>
+      // Mesclagem: sempre no elemento mais de fora do clipe (só assim ele se mistura com as camadas de baixo).
+      const blend = clip.blend ? { mixBlendMode: blendCss(clip.blend) } as CSSProperties : undefined;
+      const masked = Boolean(incoming?.clipPath || incoming?.circle);
+      const content = <div className="preview-layer" style={{ transform: placementTransform(layerPlacement), ...(masked || backdrop ? {} : blend) }}>
         {clip.text
           ? (frame.width > 0 && <TextCanvas text={clip.text} frame={frame} scale={baked} chars={typedChars(clip.text, playhead - clip.start)} style={style} />)
           : item.kind === "image"
@@ -597,12 +601,12 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
             </>}
       </div>;
       // O fundo ocupa o quadro e só acompanha a transição; a transparência vale para o conjunto (fundo + mídia).
-      const layer = backdrop ? <WithBackdrop clip={clip} size={backdropSize(clip.backdrop!, frame)} opacity={opacity} style={{
+      const layer = backdrop ? <WithBackdrop clip={clip} blend={masked ? undefined : blend} size={backdropSize(clip.backdrop!, frame)} opacity={opacity} style={{
         transform: motion ? motionTransform(motion) : undefined, filter: pixelPx(pixel) ? `url(#px-${clip.id})` : undefined,
       }}>{content}</WithBackdrop> : content;
       // Cortina: recorta o clipe novo no quadro (fora da posição dele); Escurecer: véu preto por cima.
       return <Fragment key={clip.id}>
-        {incoming?.clipPath || incoming?.circle ? <div className="preview-transition-clip" style={transitionMask(incoming)}>{layer}</div> : layer}
+        {masked ? <div className="preview-transition-clip" style={{ ...transitionMask(incoming!), ...blend }}>{layer}</div> : layer}
         {incoming && incoming.veil > 0 && <div className="preview-transition-veil" style={{ opacity: incoming.veil }} />}
       </Fragment>;
     })}

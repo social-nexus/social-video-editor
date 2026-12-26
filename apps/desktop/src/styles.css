@@ -103,7 +103,7 @@
 .caption-setting > span { width: 52px; flex: none; }
 .caption-setting input[type=range] { flex: 1; min-width: 0; accent-color: #fbbf24; }
 .caption-setting b { width: 22px; text-align: right; color: #d4d4d8; font-weight: 500; }
-.caption-setting select { flex: 1; background: #1c1c24; color: #ddd; border: 1px solid #34343e; border-radius: 5px; padding: 4px; font-size: 10px; }
+.caption-setting select { flex: 1; min-width: 0; background: #1c1c24; color: #ddd; border: 1px solid #34343e; border-radius: 5px; padding: 4px; font-size: 10px; }
 .caption-setting.check input { accent-color: #fbbf24; }
 .caption-shift { display: flex; gap: 4px; flex-wrap: wrap; }
 .caption-shift .button { padding: 4px 6px; font-size: 9px; }
@@ -248,6 +248,8 @@
 .link-button:hover { text-decoration: underline; }
 /* Editando no preview: o que passa do quadro aparece esmaecido no palco em volta */
 .preview-stage { overflow: hidden; }
+/* Grupo próprio e fundo preto, como na exportação: os modos de mesclagem não misturam com a tela do editor. */
+.preview-canvas { isolation: isolate; background: #000; }
 .preview-backdrop-group { position: absolute; inset: 0; pointer-events: none; }
 .preview-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; }
 .preview-canvas.editing { overflow: visible; }

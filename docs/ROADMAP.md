@@ -56,7 +56,7 @@ Cada etapa deverá produzir algo testável antes de avançar.
 - [ ] Keyframes.
 - [x] LUT `.cube`.
 - [x] Desfoque do clipe e fundo desfocado.
-- [ ] Modos de mesclagem.
+- [x] Modos de mesclagem.
 - [ ] Remoção de fundo com IA.
 
 ## Etapa 6 — Renderização
