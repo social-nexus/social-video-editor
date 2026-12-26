@@ -2,6 +2,48 @@
 
 Cada etapa deverá produzir algo testável antes de avançar.
 
+## Próximas versões
+
+A ordem pode mudar conforme o uso. Cada item é testado sozinho antes do próximo, e todo efeito precisa sair igual no preview e na exportação.
+
+### 0.3 — Edição rápida
+
+- [ ] Selecionar vários clipes: mover, apagar, copiar e duplicar juntos.
+- [ ] Agrupar e desagrupar clipes.
+- [ ] Marcadores na timeline, com nome e cor.
+- [ ] Corte automático de silêncio, com ajuste e prévia antes de aplicar.
+- [ ] Melhorar voz em um clique: redução de ruído, equalizador e compressor.
+- [ ] Exportação pela placa de vídeo, com volta automática para o processador.
+
+### 0.4 — Legendas automáticas
+
+- [ ] Transcrever a narração com IA, no próprio computador.
+- [ ] Tempo exato de cada palavra nas legendas palavra por palavra.
+- [ ] Revisar e corrigir o texto antes de usar.
+
+### 0.5 — Keyframes
+
+- [ ] Keyframes de posição, tamanho, rotação e opacidade.
+- [ ] Keyframes de volume.
+- [ ] Curvas de movimento prontas e ajustáveis.
+
+### 0.6 — Assistente de IA
+
+- [ ] Controle do editor por agentes de IA (MCP), desligado por padrão.
+- [ ] Cada mudança do agente pode ser desfeita; salvar e exportar pedem aprovação.
+- [ ] Montagem de um vídeo a partir de instruções, usando a montagem automática.
+
+### Em avaliação
+
+- Máscaras e estabilização de vídeo.
+- Curvas de cor e controle de sombras e realces.
+- Detecção de batidas da música.
+- Rastreamento de movimento, câmera lenta por optical flow e multicâmera, se houver pedidos.
+
+### Fora dos planos por enquanto
+
+- Plugins OpenFX e VST3, cor ACES e som 5.1: muito trabalho para pouco ganho em vídeos curtos.
+
 ## Etapa 0 — Fundação
 
 - [x] Criar repositório independente.
@@ -43,7 +85,6 @@ Cada etapa deverá produzir algo testável antes de avançar.
 - [x] Separar o áudio do vídeo.
 - [x] Importar SRT e VTT.
 - [x] Estilos, posição e legenda palavra por palavra.
-- [ ] Detecção de silêncio.
 
 ## Etapa 5 — Efeitos e composição
 
@@ -53,7 +94,6 @@ Cada etapa deverá produzir algo testável antes de avançar.
 - [x] Sobreposições (PNG, GIF, logo) e textos.
 - [x] Correção de cor e fundo verde (chroma key).
 - [x] Corte, esticar e velocidade.
-- [ ] Keyframes.
 - [x] LUT `.cube`.
 - [x] Desfoque do clipe e fundo desfocado.
 - [x] Modos de mesclagem.
@@ -64,7 +104,6 @@ Cada etapa deverá produzir algo testável antes de avançar.
 - [x] Exportação com FFmpeg em MP4 (H.264 + AAC).
 - [x] Resolução, quadros por segundo e qualidade configuráveis.
 - [x] Progresso e cancelamento.
-- [ ] Codificação pela placa de vídeo, com volta para o processador.
 - [x] Exportação XML/EDL.
 
 ## Etapa 7 — Desempenho e distribuição
