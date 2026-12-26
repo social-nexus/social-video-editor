@@ -152,6 +152,62 @@ fn parse_stream_types(text: &str) -> ProbeInfo {
     ProbeInfo { has_video: kinds.contains(&"video"), has_audio: kinds.contains(&"audio") }
 }
 
+/// Dados de uma mídia para o XML/EDL (tamanho já com a rotação do celular aplicada).
+#[derive(serde::Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaDetails {
+    width: Option<u64>,
+    height: Option<u64>,
+    fps: Option<f64>,
+    duration: Option<f64>,
+    has_video: bool,
+    has_audio: bool,
+    channels: u64,
+    sample_rate: u64,
+    timecode: Option<String>,
+}
+
+/// Lê os detalhes de cada mídia com o ffprobe (None = não deu para ler).
+#[tauri::command]
+pub async fn media_details(ffmpeg: String, paths: Vec<String>) -> Vec<Option<MediaDetails>> {
+    let ffprobe = ffprobe_for(&ffmpeg);
+    paths.iter().map(|path| {
+        let output = command(&ffprobe)
+            .args(["-v", "error", "-show_streams", "-show_format", "-of", "json", path])
+            .stdin(Stdio::null())
+            .output().ok()?;
+        parse_media_details(&String::from_utf8_lossy(&output.stdout))
+    }).collect()
+}
+
+fn parse_media_details(json: &str) -> Option<MediaDetails> {
+    let root: serde_json::Value = serde_json::from_str(json).ok()?;
+    let streams = root["streams"].as_array()?;
+    let number = |value: &serde_json::Value| value.as_f64().or_else(|| value.as_str()?.parse().ok());
+    let rate = |value: &serde_json::Value| {
+        let (a, b) = value.as_str()?.split_once('/')?;
+        let (a, b) = (a.parse::<f64>().ok()?, b.parse::<f64>().ok()?);
+        if a > 0.0 && b > 0.0 { Some(a / b) } else { None }
+    };
+    // Capa de música (attached_pic) não é imagem de verdade.
+    let video = streams.iter().find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1);
+    let audio = streams.iter().find(|s| s["codec_type"] == "audio");
+    if video.is_none() && audio.is_none() { return None; }
+    let (mut width, mut height) = (video.and_then(|v| v["width"].as_u64()), video.and_then(|v| v["height"].as_u64()));
+    let rotation = video.and_then(|v| v["side_data_list"].as_array()?.iter().find_map(|d| number(&d["rotation"])).or_else(|| number(&v["tags"]["rotate"]))).unwrap_or(0.0);
+    if (rotation.abs() / 90.0).round() as i64 % 2 == 1 { std::mem::swap(&mut width, &mut height); }
+    let timecode = streams.iter().map(|s| &s["tags"]["timecode"]).chain(std::iter::once(&root["format"]["tags"]["timecode"])).find_map(|t| t.as_str()).map(String::from);
+    Some(MediaDetails {
+        width, height,
+        fps: video.and_then(|v| rate(&v["avg_frame_rate"]).or_else(|| rate(&v["r_frame_rate"]))),
+        duration: number(&root["format"]["duration"]),
+        has_video: video.is_some(), has_audio: audio.is_some(),
+        channels: audio.and_then(|a| a["channels"].as_u64()).unwrap_or(0),
+        sample_rate: audio.and_then(|a| number(&a["sample_rate"])).unwrap_or(0.0) as u64,
+        timecode,
+    })
+}
+
 fn same_file(a: &str, b: &str) -> bool {
     let canon = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
     canon(a).to_string_lossy().to_lowercase() == canon(b).to_string_lossy().to_lowercase()
@@ -320,6 +376,18 @@ mod tests {
         assert!(info.has_video && info.has_audio);
         let audio_only = super::parse_stream_types("audio\n");
         assert!(!audio_only.has_video && audio_only.has_audio);
+    }
+
+    #[test]
+    fn media_details_apply_rotation_and_skip_cover_art() {
+        let phone = r#"{"streams":[{"codec_type":"video","width":1920,"height":1080,"avg_frame_rate":"30000/1001","side_data_list":[{"rotation":-90}],"tags":{"timecode":"01:00:00:00"}},{"codec_type":"audio","channels":2,"sample_rate":"48000"}],"format":{"duration":"3.5"}}"#;
+        let d = super::parse_media_details(phone).unwrap();
+        assert_eq!((d.width, d.height, d.duration, d.channels, d.sample_rate), (Some(1080), Some(1920), Some(3.5), 2, 48000));
+        assert!((d.fps.unwrap() - 29.97).abs() < 0.001);
+        assert_eq!(d.timecode.as_deref(), Some("01:00:00:00"));
+        let song = r#"{"streams":[{"codec_type":"audio","channels":1,"sample_rate":"44100"},{"codec_type":"video","width":500,"height":500,"disposition":{"attached_pic":1}}],"format":{"duration":"10"}}"#;
+        assert!(!super::parse_media_details(song).unwrap().has_video);
+        assert!(super::parse_media_details("{}").is_none());
     }
 
     #[test]

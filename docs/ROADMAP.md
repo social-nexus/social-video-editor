@@ -65,7 +65,7 @@ Cada etapa deverá produzir algo testável antes de avançar.
 - [x] Resolução, quadros por segundo e qualidade configuráveis.
 - [x] Progresso e cancelamento.
 - [ ] Codificação pela placa de vídeo, com volta para o processador.
-- [ ] Exportação XML/EDL.
+- [x] Exportação XML/EDL.
 
 ## Etapa 7 — Desempenho e distribuição
 

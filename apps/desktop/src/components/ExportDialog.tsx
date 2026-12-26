@@ -14,6 +14,7 @@ import {
 } from "../lib/render";
 import { formatTimecode } from "../lib/time";
 import { prepareLuts } from "../lib/lutStore";
+import { buildEdl, buildFcpXml, type MediaDetails } from "../lib/interchange";
 
 type Props = {
   state: TimelineState;
@@ -27,7 +28,7 @@ type Props = {
 
 type FfmpegInfo = { path: string; version: string; major: number };
 type Phase = { kind: "idle" } | { kind: "rendering"; done: number; startedAt: number }
-  | { kind: "done"; output: string; seconds: number } | { kind: "error"; message: string };
+  | { kind: "done"; output: string; seconds: number } | { kind: "interchange"; output: string; warnings: string[] } | { kind: "error"; message: string };
 
 type Saved = ExportSettings;
 const loadSaved = () => loadExportSettings();
@@ -42,6 +43,7 @@ export default function ExportDialog({ state, media, captionStyle, ratio, projec
   const [ffmpeg, setFfmpeg] = useState<FfmpegInfo | null>(null);
   const [ffmpegError, setFfmpegError] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const [preparing, setPreparing] = useState(false);
   const phaseRef = useRef(phase);
   const outputRef = useRef("");
   phaseRef.current = phase;
@@ -142,6 +144,28 @@ export default function ExportDialog({ state, media, captionStyle, ratio, projec
     }
   }
 
+  /** Montagem para outro editor: XML (todas as trilhas) ou EDL (cortes de uma trilha). */
+  async function exportInterchange(format: "xml" | "edl") {
+    if (!ffmpeg || rendering) return;
+    const label = format === "xml" ? "XML do Final Cut Pro 7" : "EDL (CMX 3600)";
+    const output = await save({ title: "Exportar montagem", defaultPath: `${safeName(projectName)}.${format}`, filters: [{ name: label, extensions: [format] }] });
+    if (!output) return;
+    const target = output.toLowerCase().endsWith(`.${format}`) ? output : `${output}.${format}`;
+    setPreparing(true);
+    try {
+      const used = new Set(state.clips.map((clip) => clip.mediaId));
+      const paths = [...new Set(media.filter((item) => used.has(item.id) && !item.missing).map((item) => item.path).filter((path): path is string => Boolean(path)))];
+      const infos = await invoke<(MediaDetails | null)[]>("media_details", { ffmpeg: ffmpeg.path, paths });
+      const details = new Map(paths.flatMap((path, index): [string, MediaDetails][] => infos[index] ? [[path, infos[index]!]] : []));
+      const result = (format === "xml" ? buildFcpXml : buildEdl)({ state, media, details, width: size.width, height: size.height, fps: saved.fps, name: projectName });
+      if (!result.clips) throw new Error("Não há clipes com arquivo para levar.");
+      await invoke("write_text_file", { path: target, contents: result.text });
+      setPhase({ kind: "interchange", output: target, warnings: result.warnings });
+    } catch (error) {
+      setPhase({ kind: "error", message: error instanceof Error ? error.message : String(error) });
+    } finally { setPreparing(false); }
+  }
+
   const progress = phase.kind === "rendering" ? Math.min(1, phase.done / duration) : 0;
   const elapsed = phase.kind === "rendering" ? (Date.now() - phase.startedAt) / 1000 : 0;
   const remaining = progress > 0.02 ? elapsed * (1 - progress) / progress : null;
@@ -200,6 +224,18 @@ export default function ExportDialog({ state, media, captionStyle, ratio, projec
             Normalizar o volume (padrão das redes: −14 LUFS, sem estourar)
           </label>
 
+          <div className="export-interchange">
+            <span><b>Levar a montagem para outro editor</b> com a resolução e os quadros por segundo acima. As mídias precisam continuar na mesma pasta.</span>
+            <button className="button secondary compact" disabled={!ffmpeg || rendering || preparing || duration <= 0} onClick={() => void exportInterchange("xml")}
+              title="Todas as trilhas, com posição, velocidade, volume e fades">{preparing ? "Lendo as mídias…" : "XML (Premiere, DaVinci)…"}</button>
+            <button className="button secondary compact" disabled={!ffmpeg || rendering || preparing || duration <= 0} onClick={() => void exportInterchange("edl")}
+              title="Só os cortes da trilha de vídeo de baixo, para programas mais antigos">EDL…</button>
+          </div>
+
+          {phase.kind === "interchange" && <>
+            <p className="export-note ok"><CheckCircle2 size={13} /> Montagem gravada: <code>{phase.output}</code></p>
+            {phase.warnings.map((warning) => <p key={warning} className="export-note warn"><AlertTriangle size={13} /> {warning}</p>)}
+          </>}
           {phase.kind === "rendering" && <div className="export-progress">
             <div className="export-bar"><div style={{ width: `${progress * 100}%` }} /></div>
             <span>{Math.round(progress * 100)}% · {formatTimecode(phase.done)} de {formatTimecode(duration)}
