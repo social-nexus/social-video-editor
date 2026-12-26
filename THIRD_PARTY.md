@@ -35,6 +35,11 @@ O FFmpeg **não é distribuído com o editor**: a pessoa instala por conta próp
 | React e React DOM | MIT |
 | Lucide (ícones) | ISC |
 | Tauri API e plugin de diálogos | MIT ou Apache 2.0 |
+| ONNX Runtime Web (motor da IA) | MIT |
+
+## Modelo de IA incluído
+
+A remoção de fundo usa o [BiRefNet lite](https://huggingface.co/ZhengPeng7/BiRefNet_lite) (licença MIT, de ZhengPeng7), na versão ONNX publicada por [onnx-community](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX). O arquivo foi adaptado para rodar em WebGPU pelo script [prepare_birefnet.py](apps/desktop/scripts/prepare_birefnet.py), sem alterar os pesos do modelo.
 
 ## Bibliotecas Rust
 

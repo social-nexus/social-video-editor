@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost blob: data:; media-src 'self' asset: http://asset.localhost blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost asset: http://asset.localhost blob: data:;",
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; img-src 'self' asset: http://asset.localhost blob: data:; media-src 'self' asset: http://asset.localhost blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost asset: http://asset.localhost blob: data:;",
       "assetProtocol": {
         "enable": true,
         "scope": [
@@ -39,6 +39,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "resources": ["resources/birefnet-lite.onnx"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

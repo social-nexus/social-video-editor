@@ -11,14 +11,16 @@ import { cleanAmount, DEFAULT_BACKDROP } from "../lib/blur";
 import { forgetLut, loadLut, pickLut, recentLuts } from "../lib/lutStore";
 import { CHROMA_SWATCHES, cleanChroma, DEFAULT_CHROMA } from "../lib/chroma";
 import { detectFromPixels, framePixels, mediaFrame, pickColor } from "../lib/chromaSource";
-import type { MediaItem } from "../types";
+import type { ClipMatte, MediaItem } from "../types";
+import { cleanMatte, DEFAULT_MATTE } from "../lib/matteCore";
+import { analyzeMatte, cancelMatte, matteBlocked, matteOf, useMattes } from "../lib/matteStore";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { LOOP_TYPES, makeLoop } from "../lib/loops";
 import type { AnimationType, ClipAnimation, ClipColor, ClipFit, ClipMotion, MotionPreset, TimelineClip, ClipPlacement, ClipTransition, TransitionType } from "../types";
 import { ANIMATION_TYPES, DEFAULT_ANIMATION_DURATION, effectiveAnimations, makeAnimation, MAX_ANIMATION_DURATION, MIN_ANIMATION_DURATION } from "../lib/animations";
 import { DEFAULT_FIT, DEFAULT_INTENSITY, makeMotion, MOTION_PRESETS } from "../lib/effects";
 
-export type EffectsChange = { blend?: BlendMode | null; blur?: number | null; backdrop?: number | null; lut?: ClipLut | null; crop?: ClipCrop | null; chroma?: ClipChroma | null; loop?: ClipLoop | null; motion?: ClipMotion | null; fit?: ClipFit; animIn?: ClipAnimation | null; animOut?: ClipAnimation | null; placement?: ClipPlacement | null; transition?: ClipTransition | null; color?: ClipColor | null };
+export type EffectsChange = { blend?: BlendMode | null; blur?: number | null; backdrop?: number | null; lut?: ClipLut | null; crop?: ClipCrop | null; matte?: ClipMatte | null; chroma?: ClipChroma | null; loop?: ClipLoop | null; motion?: ClipMotion | null; fit?: ClipFit; animIn?: ClipAnimation | null; animOut?: ClipAnimation | null; placement?: ClipPlacement | null; transition?: ClipTransition | null; color?: ClipColor | null };
 export type ApplyAllOptions = { choice: MotionPreset | "alternate"; intensity: number; smooth: boolean; fit: ClipFit | null };
 /** Qual parte do clipe o painel mostra (cada uma é uma mini-aba em Propriedades). */
 export type EffectsSection = "frame" | "color" | "animation" | "transition";
@@ -126,6 +128,10 @@ export default function EffectsPanel(props: Props) {
     <div className="tools-title chroma-title">LUT (.cube)</div>
     <fieldset disabled={locked || !props.media} className="effects-fields">
       <LutFields {...props} />
+    </fieldset>
+    <div className="tools-title chroma-title">Remover fundo (IA)</div>
+    <fieldset disabled={locked || !props.media} className="effects-fields">
+      <MatteFields {...props} />
     </fieldset>
     <div className="tools-title chroma-title">Fundo verde</div>
     <fieldset disabled={locked} className="effects-fields">
@@ -374,6 +380,53 @@ function ChromaFields({ clip, onChange, media, onNotice }: Props) {
         <input type="range" min={0} max={1} step={0.01} value={chroma.spill} aria-label="Tirar o reflexo verde/azul"
           title="Tira o tom verde/azul que o fundo deixa na pessoa e nas bordas" onChange={(event) => set({ spill: Number(event.target.value) })} />
         <b>{Math.round(chroma.spill * 100)}</b></label>
+    </>}
+  </>;
+}
+
+const waitTime = (value: number) => value < 90 ? `${Math.max(1, Math.round(value))} s` : `${Math.round(value / 60)} min`;
+
+/** Remover o fundo com IA: analisa o trecho uma vez (demora) e guarda o recorte; os ajustes depois são na hora. */
+function MatteFields({ clip, onChange, media, onNotice }: Props) {
+  const { list, job } = useMattes();
+  const matte = clip.matte;
+  const ready = Boolean(matteOf(list, clip, media));
+  const blocked = matteBlocked(media);
+  const mine = job && media && job.path === media.path;
+  const set = (change: Partial<ClipMatte>) => onChange(clip.id, { matte: cleanMatte({ ...(matte ?? DEFAULT_MATTE), ...change }) });
+
+  async function analyze() {
+    if (!media) return;
+    try {
+      if (await analyzeMatte(clip, media)) { if (!matte) set({}); onNotice("Fundo removido."); }
+      else onNotice("Remoção de fundo cancelada.");
+    } catch (error) { onNotice(`Não foi possível remover o fundo: ${error instanceof Error ? error.message : error}`); }
+  }
+  if (blocked && !matte) return <p className="matte-note">{blocked}</p>;
+
+  if (job) {
+    const elapsed = job.startedAt ? (Date.now() - job.startedAt) / 1000 : 0;
+    return <div className="matte-job">
+      <progress max={job.total} value={job.done} aria-label="Andamento da remoção de fundo" />
+      <span>{!mine ? `Ocupado com "${job.name}": ` : ""}{job.startedAt ? `quadro ${job.done} de ${job.total}${job.done > 2 ? ` · falta ${waitTime(elapsed / job.done * (job.total - job.done))}` : ""}` : "Preparando a IA…"}</span>
+      <button type="button" className="button secondary compact" onClick={cancelMatte}>Cancelar</button>
+    </div>;
+  }
+  return <>
+    {(matte || ready) && <label className="caption-setting check" title="Mostra só o personagem ou objeto em destaque; o resto deixa ver as trilhas de baixo">
+      <input type="checkbox" checked={Boolean(matte)} onChange={(event) => onChange(clip.id, { matte: event.target.checked ? DEFAULT_MATTE : null })} /> Mostrar sem o fundo</label>}
+    {!ready && <>
+      <p className="matte-note">{matte ? "Este trecho ainda não foi analisado: o fundo continua aparecendo."
+        : "A IA separa o personagem ou objeto em destaque, neste computador. Vídeos demoram: a análise vai quadro a quadro."}</p>
+      <button type="button" className="button secondary compact full-width" disabled={Boolean(blocked)} title={blocked ?? undefined} onClick={() => void analyze()}>{matte ? "Analisar" : "Remover fundo"}</button>
+    </>}
+    {matte && ready && <>
+      <label className="caption-setting check" title="Olhos e dentes brancos às vezes somem junto com o fundo. Desligue se um vão de verdade (como o de uma alça) ficar tapado">
+        <input type="checkbox" checked={matte.fill} onChange={(event) => set({ fill: event.target.checked })} /> Preencher falhas internas</label>
+      <label className="caption-setting"><span>Borda</span>
+        <input type="range" min={-1} max={1} step={0.05} value={matte.edge} aria-label="Borda do recorte" onDoubleClick={() => set({ edge: 0 })}
+          title="Para a direita aperta o recorte (tira sobras do fundo); para a esquerda afrouxa. Duplo clique volta ao normal" onChange={(event) => set({ edge: Number(event.target.value) })} />
+        <b>{Math.round(matte.edge * 100)}</b></label>
     </>}
   </>;
 }

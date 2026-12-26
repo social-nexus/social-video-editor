@@ -17,6 +17,8 @@ import type { ClipText } from "../types";
 import { applyPixelEffects, type PixelEffects } from "../lib/pixelEffects";
 import { useLuts } from "../lib/lutStore";
 import { readableUrl } from "../lib/chromaSource";
+import { applyMatte, edgeTable } from "../lib/matteCore";
+import { loadMatteFrames, matteOf, useMattes, type MatteFrames } from "../lib/matteStore";
 import { croppedAspect, cropViewBox, FULL_CROP } from "../lib/crop";
 import { blurSigma } from "../lib/blur";
 import { blendCss } from "../lib/blend";
@@ -91,8 +93,9 @@ const STILL_EFFECT_SIZE = 1280;
  * Chroma key e LUT no preview: desenha a imagem/o quadro do vídeo num canvas (tamanho natural, com limite)
  * e aplica a mesma conta do ffmpeg (colorkey + despill, lut3d). O CSS (encaixar/preencher, movimento, cor) continua igual.
  */
-function EffectCanvas({ source: given, url, chroma, lut, lutStrength, style }: { source: HTMLVideoElement | null; url?: string; style: CSSProperties } & PixelEffects) {
+function EffectCanvas({ source: given, url, chroma, lut, lutStrength, matte, edge = 0, style }: { source: HTMLVideoElement | null; url?: string; style: CSSProperties; matte?: MatteFrames; edge?: number } & PixelEffects) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const matteCanvas = useRef<HTMLCanvasElement | null>(null);
   // Imagem: carrega a sua própria cópia (o vídeo vem do elemento que já toca).
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   useEffect(() => {
@@ -108,6 +111,12 @@ function EffectCanvas({ source: given, url, chroma, lut, lutStrength, style }: {
     if (!source) return;
     let frame = 0;
     let last = "";
+    const table = edgeTable(edge);
+    // Tempo exato do quadro na tela (o relógio do vídeo anda um pouco na frente dele): o recorte tem que ser o do mesmo quadro.
+    let shown: number | null = null, watching = 0;
+    const element = source instanceof HTMLVideoElement && matte && "requestVideoFrameCallback" in source ? source : null;
+    const watch = () => { watching = element!.requestVideoFrameCallback((_, info) => { shown = info.mediaTime; watch(); }); };
+    if (element) watch();
     const draw = () => {
       frame = requestAnimationFrame(draw);
       const canvas = ref.current;
@@ -115,8 +124,12 @@ function EffectCanvas({ source: given, url, chroma, lut, lutStrength, style }: {
       const w = video ? video.videoWidth : (source as HTMLImageElement).naturalWidth;
       const h = video ? video.videoHeight : (source as HTMLImageElement).naturalHeight;
       if (!canvas || !w || !h || (video && video.readyState < 2)) return;
-      const limit = lut && (!video || video.paused) ? STILL_EFFECT_SIZE : EFFECT_SIZE;
-      const key = `${video ? video.currentTime : "img"}:${w}x${h}:${limit}`;
+      const limit = (lut || matte) && (!video || video.paused) ? STILL_EFFECT_SIZE : EFFECT_SIZE;
+      // Parado, espera o recorte certo; tocando, o vizinho serve se ele ainda não abriu.
+      const time = video ? (shown !== null && Math.abs(shown - video.currentTime) < 0.25 ? shown : video.currentTime) : 0;
+      const cut = matte?.at(time);
+      if (matte && !cut) return;
+      const key = `${video ? `${video.currentTime}:${shown}` : "img"}:${w}x${h}:${limit}:${cut?.index}`;
       if (key === last) return;
       last = key;
       const scale = Math.min(1, limit / Math.max(w, h));
@@ -130,12 +143,19 @@ function EffectCanvas({ source: given, url, chroma, lut, lutStrength, style }: {
       try {
         const pixels = ctx.getImageData(0, 0, cw, ch);
         applyPixelEffects(pixels.data, { chroma, lut, lutStrength });
+        if (cut) {
+          const mask = matteCanvas.current ??= document.createElement("canvas");
+          if (mask.width !== cw || mask.height !== ch) { mask.width = cw; mask.height = ch; }
+          const maskCtx = mask.getContext("2d", { willReadFrequently: true })!;
+          maskCtx.drawImage(cut.image, 0, 0, cw, ch);
+          applyMatte(pixels.data, maskCtx.getImageData(0, 0, cw, ch).data, table);
+        }
         ctx.putImageData(pixels, 0, 0);
       } catch { /* fica a imagem original */ }
     };
     frame = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(frame);
-  }, [source, chroma, lut, lutStrength]);
+    return () => { cancelAnimationFrame(frame); if (element) element.cancelVideoFrameCallback(watching); };
+  }, [source, chroma, lut, lutStrength, matte, edge]);
   return <canvas ref={ref} className="preview-media" style={style} />;
 }
 
@@ -345,10 +365,27 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
   const luts = useLuts(clips);
   const lutOf = (clip: TimelineClip) => clip.lut && !clip.text && clip.lut.strength > 0 ? luts.get(clip.lut.path) : undefined;
 
+  // Recortes da IA dos clipes perto do playhead (os quadros são lidos do disco uma vez).
+  const { list: mattes } = useMattes();
+  const [matteFrames, setMatteFrames] = useState<Map<string, MatteFrames>>(new Map());
+  const wantedMattes = clips.flatMap((clip) => {
+    const info = clip.matte && !clip.text && clip.start < playhead + 10 && clip.start + clip.duration > playhead - 2 ? matteOf(mattes, clip, mediaById.get(clip.mediaId)) : undefined;
+    return info ? [{ clipId: clip.id, info, fill: clip.matte!.fill }] : [];
+  });
+  const matteKey = wantedMattes.map(({ clipId, info, fill }) => `${clipId}=${info.id}:${fill}`).join("|");
+  useEffect(() => {
+    let alive = true;
+    void Promise.all(wantedMattes.map(({ clipId, info, fill }) => loadMatteFrames(info, fill).then((frames) => [clipId, frames] as const)
+      .catch((error) => { console.warn("recorte: não foi possível ler", error); return null; })))
+      .then((entries) => { if (alive) setMatteFrames(new Map(entries.filter((entry) => entry !== null))); });
+    return () => { alive = false; };
+  }, [matteKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const matteFor = (clip: TimelineClip) => clip.matte && !clip.text ? matteFrames.get(clip.id) : undefined;
+
   // Mídias com chroma key ou LUT: prepara a cópia legível (no app, lida pelo Rust; ver chromaSource.ts).
   // LUT costuma estar em todos os clipes: só lê os que estão perto do playhead.
   const nearPlayhead = (clip: TimelineClip) => clip.start < playhead + 10 && clip.start + clip.duration > playhead - 2;
-  const keyedItems = clips.filter((clip) => !clip.text && (clip.chroma || (lutOf(clip) && nearPlayhead(clip)))).map((clip) => mediaById.get(clip.mediaId))
+  const keyedItems = clips.filter((clip) => !clip.text && (clip.chroma || ((lutOf(clip) || matteFor(clip)) && nearPlayhead(clip)))).map((clip) => mediaById.get(clip.mediaId))
     .filter((item): item is MediaItem => Boolean(item && !item.missing && item.url));
   const keyedKey = keyedItems.map((item) => item.id).join("|");
   useEffect(() => {
@@ -567,9 +604,12 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
       const stretched = isStretched(clip);
       const backdrop = !clip.text && Boolean(clip.backdrop);
       const box = stretched ? sizeOf({ clip, item, track }) : null;
+      const letterbox = clip.crop && !stretched ? sizeOf({ clip, item, track }) : null;
       const style: CSSProperties = { objectFit: stretched ? "fill" : clip.fit === "cover" ? "cover" : "contain", transform: transform || undefined, ...(opacity < 1 && !backdrop ? { opacity } : {}),
         ...(box ? { position: "absolute", width: `${box.w * 100}%`, height: `${box.h * 100}%`, left: `${(1 - box.w) * 50}%`, top: `${(1 - box.h) * 50}%` } : {}),
         ...(cropViewBox(clip.crop) ? { objectViewBox: cropViewBox(clip.crop) } as CSSProperties : {}),
+        // Cortado e encaixado: o CSS mostraria a sobra do corte nas faixas vazias do quadro (o desfoque precisa vazar um pouco, então fica sem).
+        ...(clip.crop && letterbox && !clip.blur && (letterbox.w < 0.9999 || letterbox.h < 0.9999) ? { clipPath: `inset(${(1 - letterbox.h) * 50}% ${(1 - letterbox.w) * 50}%)` } : {}),
         ...(filterOf(clip, pixel) ? { filter: filterOf(clip, pixel) } : {}) };
       // Texto: o aumento é desenhado direto nas letras (nítido) quando cabe no quadro.
       const placement = placementOf(clip);
@@ -578,7 +618,7 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
       // Chroma key e LUT: só depois que a cópia legível da mídia estiver pronta (até lá, mostra a original).
       const effects: PixelEffects = { chroma: clip.text ? undefined : clip.chroma, lut: lutOf(clip), lutStrength: clip.lut?.strength };
       const isGif = isGifItem(item);
-      const keyedUrl = !isGif && (effects.chroma || effects.lut) ? readable.get(item.id) ?? null : null;
+      const keyedUrl = !isGif && (effects.chroma || effects.lut || matteFor(clip)) ? readable.get(item.id) ?? null : null;
       // Mesclagem: sempre no elemento mais de fora do clipe (só assim ele se mistura com as camadas de baixo).
       const blend = clip.blend ? { mixBlendMode: blendCss(clip.blend) } as CSSProperties : undefined;
       const masked = Boolean(incoming?.clipPath || incoming?.circle);
@@ -591,13 +631,13 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
                 ? <GifCanvas item={item} elapsed={playhead - clip.start} speed={clipSpeed(clip)} style={style} {...effects} onAspect={(aspect) => rememberAspect(item.id, aspect)} />
                 : <img className={keyedUrl ? "hidden-media" : "preview-media"} style={style} src={item.url} alt="" draggable={false}
                 onLoad={(event) => { const img = event.currentTarget; if (img.naturalWidth && img.naturalHeight) rememberAspect(item.id, img.naturalWidth / img.naturalHeight); }} />}
-              {keyedUrl && <EffectCanvas url={keyedUrl} source={null} {...effects} style={style} />}
+              {keyedUrl && <EffectCanvas url={keyedUrl} source={null} {...effects} matte={matteFor(clip)} edge={clip.matte?.edge} style={style} />}
             </>
           : <>
               <SyncedMedia key={keyedUrl ? "keyed" : "plain"} kind="video" url={keyedUrl ?? item.url} clip={clip} playhead={playhead} playing={playing}
                 muted={silent || !audible(track) || Boolean(outgoing)} volume={gainOf(clip)} visible={!keyedUrl} style={style}
                 onAspect={(aspect) => rememberAspect(item.id, aspect)} onElement={(video) => setSource(clip.id, video)} />
-              {keyedUrl && <EffectCanvas source={sources.get(clip.id) ?? null} {...effects} style={style} />}
+              {keyedUrl && <EffectCanvas source={sources.get(clip.id) ?? null} {...effects} matte={matteFor(clip)} edge={clip.matte?.edge} style={style} />}
             </>}
       </div>;
       // O fundo ocupa o quadro e só acompanha a transição; a transparência vale para o conjunto (fundo + mídia).

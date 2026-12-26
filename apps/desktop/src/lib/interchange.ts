@@ -232,7 +232,7 @@ export function buildFcpXml(input: InterchangeInput): InterchangeResult {
       const fades = ramp(clip.animIn ? F(inDur) : 0, clip.animOut ? F(outDur) : 0, t.length);
       if (fades) filters.push(effect("Opacity", "opacity", "motion", "motion", "video",
         parameter("opacity", "Opacity", 0, 100, "100", fades.map((key) => ({ when: t.sourceIn + key.frame, value: n(key.value * 100) })))));
-      if ((clip.animIn && clip.animIn.type !== "fade") || (clip.animOut && clip.animOut.type !== "fade") || clip.loop || clip.chroma || clip.lut || clip.blur || clip.backdrop
+      if ((clip.animIn && clip.animIn.type !== "fade") || (clip.animOut && clip.animOut.type !== "fade") || clip.loop || clip.chroma || clip.matte || clip.lut || clip.blur || clip.backdrop
         || clip.blend || !isNeutralColor(clip.color) || clip.fit?.startsWith("stretch")) simplified++;
       const transition = before ? `<transitionitem>${sequenceRate}<start>${t.start}</start><end>${t.start + before}</end><alignment>start</alignment><effect><name>Cross Dissolve</name><effectid>Cross Dissolve</effectid><effectcategory>Dissolve</effectcategory><effecttype>transition</effecttype><mediatype>video</mediatype><wipecode>0</wipecode><wipeaccuracy>100</wipeaccuracy><startratio>0</startratio><endratio>1</endratio><reverse>FALSE</reverse></effect></transitionitem>` : "";
       return `${transition}<clipitem id="v-${clip.id}"><name>${escapeXml(item.name)}</name><enabled>TRUE</enabled><duration>${t.duration}</duration>${sequenceRate}`
@@ -277,7 +277,7 @@ ${audioXml.join("\n")}
 </xmeml>
 `;
   const warnings = commonWarnings(missing, texts, state.captions.length);
-  if (simplified) warnings.push(`${count(simplified, "clipe perde", "clipes perdem")} efeitos que o formato não leva (cor, LUT, fundo verde, desfoque, mesclagem, esticar, animações além do fade).`);
+  if (simplified) warnings.push(`${count(simplified, "clipe perde", "clipes perdem")} efeitos que o formato não leva (cor, LUT, fundo removido, desfoque, mesclagem, esticar, animações além do fade).`);
   if (otherTransitions) warnings.push(`${count(otherTransitions, "transição virou", "transições viraram")} dissolver (as outras não existem no formato).`);
   if (noHandle) warnings.push(`${count(noHandle, "transição ficou", "transições ficaram")} de fora: o vídeo anterior acaba bem no corte.`);
   if (noSize) warnings.push(`${count(noSize, "clipe foi", "clipes foram")} sem tamanho e posição: não foi possível ler o arquivo.`);

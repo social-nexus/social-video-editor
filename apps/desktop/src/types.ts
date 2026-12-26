@@ -82,6 +82,8 @@ export type TimelineClip = {
   crop?: ClipCrop;
   /** Chroma key: some a cor do fundo (verde/azul). Ausente = desligado. */
   chroma?: ClipChroma;
+  /** Remover o fundo com IA (o recorte fica guardado na pasta do app, por mídia). */
+  matte?: ClipMatte;
   /** Clipe de texto (título, chamada…): desenhado pelo editor, sem arquivo de mídia (mediaId vazio). */
   text?: ClipText;
 };
@@ -227,3 +229,6 @@ export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
 
 /** Tudo o que o desfazer/refazer guarda. */
 export type TimelineState = { tracks: Track[]; clips: TimelineClip[]; captions: Caption[] };
+
+/** Ajuste do recorte da IA: borda −1 (mais folgada) a 1 (mais apertada); fill = preencher falhas internas (olhos). */
+export type ClipMatte = { edge: number; fill: boolean };

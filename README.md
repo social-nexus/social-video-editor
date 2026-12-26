@@ -31,7 +31,7 @@ Se preferir baixar à mão, pegue a versão *essentials* ou *full* em [gyan.dev]
 - **Áudio:** mixagem por trilha, fades, música que abaixa com a voz, gravação de narração e separação do áudio do vídeo.
 - **Legendas:** importa SRT e VTT, com estilos prontos e destaque palavra por palavra.
 - **Textos:** modelos prontos, 17 fontes incluídas e efeitos contínuos.
-- **Imagem:** corte, esticar, velocidade, correção de cor, fundo verde (chroma key) e sobreposições com PNG, GIF ou logo.
+- **Imagem:** corte, esticar, velocidade, correção de cor, fundo verde (chroma key), remoção de fundo com IA e sobreposições com PNG, GIF ou logo.
 - **Movimento:** transições, animações de entrada e saída, zoom e panorâmica em imagens.
 - **Preview:** edição direta na tela, guias, zoom, tela cheia e janela separada.
 - **Exportação:** MP4 (H.264 + AAC), com resolução, quadros por segundo e qualidade à escolha, legendas gravadas no vídeo e volume normalizado em −14 LUFS.

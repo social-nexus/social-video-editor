@@ -4,6 +4,9 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,
+  // O worker da remoção de fundo carrega o motor da IA por import().
+  worker: { format: "es" },
+  optimizeDeps: { include: ["onnxruntime-web/webgpu"] },
   server: {
     port: 1420,
     strictPort: true,

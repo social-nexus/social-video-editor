@@ -11,6 +11,7 @@ import { loopFades } from "./loops";
 import { chromaFilters } from "./chroma";
 import { cropFilter, isFullCrop } from "./crop";
 import { lutFilters } from "./lut";
+import { edgeFilter, type MatteInfo } from "./matteCore";
 import { blendFilters } from "./blend";
 import { backdropFilters, blurFilters, blurSigma } from "./blur";
 
@@ -125,6 +126,8 @@ export function buildRenderPlan(
   captionStyle: CaptionStyle | null = null, texts: Map<string, TextRender> = new Map(), captionFont: CaptionFontInfo | null = null,
   /** Arquivo .cube já preparado de cada clipe com LUT (por id do clipe). */
   luts: Map<string, string> = new Map(),
+  /** Recorte da IA de cada clipe com o fundo removido (por id do clipe). */
+  mattes: Map<string, MatteInfo> = new Map(),
 ): RenderPlan {
   const { width, height, fps } = settings;
   const mediaById = new Map(media.map((item) => [item.id, item]));
@@ -185,6 +188,15 @@ export function buildRenderPlan(
     else if (item.kind === "image") inputs.push("-loop", "1", "-framerate", String(fps), "-t", num(visible), "-i", item.path);
     else inputs.push("-ss", num(clip.inPoint), "-t", num(visible * speed + 0.5), "-i", item.path);
 
+    // Recorte da IA: mais uma entrada, lida nos mesmos tempos da mídia.
+    const matte = showsImage && clip.matte && !source.text ? mattes.get(clip.id) : undefined;
+    const matteInput = inputs.filter((arg) => arg === "-i").length;
+    if (matte) {
+      const file = clip.matte!.fill ? matte.filled : matte.file;
+      if (matte.still) inputs.push("-loop", "1", "-framerate", String(fps), "-t", num(visible), "-i", file);
+      else inputs.push("-f", "mjpeg", "-framerate", matte.fps.toFixed(6), "-i", file);
+    }
+
     if (showsImage) {
       let label = `v${overlays}`;
       // Máquina de escrever: a sequência acaba no texto inteiro, que fica parado até o fim.
@@ -215,6 +227,20 @@ export function buildRenderPlan(
       const pixelate = pixelTerms.length ? `,${pixelateFilters(pixelTerms.join("+"), width, height).join(",")}` : "";
       const backdrop = !source.text && clip.backdrop ? clip.backdrop : 0;
       let prepared = `[${index}:v]${timing},fps=${fps}${hold}${cropped}${keyed}${graded}${color},`;
+      if (matte) {
+        // Primeiro quadro que a mídia mostra a partir do ponto de entrada → quadro do recorte.
+        const first = Math.max(0, Math.ceil(Number(num(clip.inPoint)) * matte.fps - 0.05) - Math.round(matte.start * matte.fps));
+        const matteTiming = matte.still ? `${timing},fps=${fps}`
+          : `trim=start_frame=${Math.min(first, matte.frames - 1)},setpts=(PTS-STARTPTS)/${num(speed)},fps=${fps},tpad=stop_mode=clone:stop_duration=${num(visible)},trim=duration=${num(visible)}`;
+        const id = overlays;
+        chains.push(`[${matteInput}:v]${matteTiming},scale=${matte.width}:${matte.height}:flags=bicubic,format=gray${edgeFilter(clip.matte!.edge)}${cropped}[mt${id}]`);
+        chains.push(`[${index}:v]${timing},fps=${fps}${hold},scale=${matte.width}:${matte.height}${cropped}${keyed},format=rgba[ms${id}]`);
+        // A transparência que a mídia já tem (PNG, chroma key) continua valendo.
+        if (item.kind === "image" || clip.chroma) {
+          chains.push(`[ms${id}]split[ma${id}][mb${id}]`, `[mb${id}]alphaextract,format=gray[mo${id}]`, `[mo${id}][mt${id}]blend=all_mode=multiply[mm${id}]`, `[ma${id}][mm${id}]alphamerge[mk${id}]`);
+        } else chains.push(`[ms${id}][mt${id}]alphamerge[mk${id}]`);
+        prepared = `[mk${id}]null${graded}${color},`;
+      }
       if (backdrop) {
         // Fundo desfocado: a mesma mídia segue por dois caminhos, o normal (ca) e o do fundo (cb).
         chains.push(`${prepared}split[ca${overlays}][cb${overlays}]`);

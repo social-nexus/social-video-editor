@@ -44,6 +44,7 @@ import { encodeWav, recordingFileName } from "./lib/recorder";
 import { toBase64 } from "./lib/textExport";
 import { validLoop } from "./lib/loops";
 import { validChroma } from "./lib/chroma";
+import { validMatte } from "./lib/matteCore";
 import { validCrop } from "./lib/crop";
 import CropEditor, { type CropTarget } from "./components/CropEditor";
 import { CROP_LABEL, CROP_QUERY, EVENT_CROP_APPLY, EVENT_CROP_OPEN, EVENT_CROP_READY, type CropApply } from "./components/CropWindow";
@@ -849,6 +850,7 @@ export default function App() {
       if (change.lut !== undefined) { if (change.lut) next.lut = change.lut; else delete next.lut; }
       if (change.loop !== undefined) { if (change.loop) next.loop = change.loop; else delete next.loop; }
       if (change.chroma !== undefined) { if (change.chroma) next.chroma = change.chroma; else delete next.chroma; }
+      if (change.matte !== undefined) { if (change.matte) next.matte = change.matte; else delete next.matte; }
       if (change.crop !== undefined) { if (change.crop) next.crop = change.crop; else delete next.crop; }
       for (const which of ["animIn", "animOut"] as const) {
         const value = change[which];
@@ -866,6 +868,7 @@ export default function App() {
       : change.backdrop && !change.fit && timelineRef.current.clips.find((clip) => clip.id === clipId)?.backdrop ? `backdrop:${clipId}`
       : change.lut ? `lut:${clipId}:${change.lut.path}`
       : change.loop ? `loop:${clipId}:${change.loop.type}`
+      : change.matte && timelineRef.current.clips.find((clip) => clip.id === clipId)?.matte ? `matte:${clipId}`
       : change.chroma ? `chroma:${clipId}` : undefined);
   }
 
@@ -1767,6 +1770,7 @@ export default function App() {
           ...(text ? { text } : {}),
           ...(validLoop(clip.loop) ? { loop: validLoop(clip.loop)! } : {}),
           ...(!text && validChroma(clip.chroma) ? { chroma: validChroma(clip.chroma)! } : {}),
+          ...(!text && validMatte(clip.matte) ? { matte: validMatte(clip.matte)! } : {}),
           ...(validBlend(clip.blend) ? { blend: validBlend(clip.blend)! } : {}),
           ...(validAmount(clip.blur) ? { blur: validAmount(clip.blur)! } : {}),
           ...(!text && validAmount(clip.backdrop) ? { backdrop: validAmount(clip.backdrop)! } : {}),
