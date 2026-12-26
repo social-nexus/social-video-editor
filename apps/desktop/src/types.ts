@@ -230,7 +230,10 @@ export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
 };
 
 /** Tudo o que o desfazer/refazer guarda. */
-export type TimelineState = { tracks: Track[]; clips: TimelineClip[]; captions: Caption[] };
+/** Marcador da timeline: um instante com nome e cor. Só ajuda a editar; não entra no vídeo. */
+export type Marker = { id: string; time: number; name: string; color: string };
+
+export type TimelineState = { tracks: Track[]; clips: TimelineClip[]; captions: Caption[]; markers?: Marker[] };
 
 /** Ajuste do recorte da IA: borda −1 (mais folgada) a 1 (mais apertada); fill = preencher falhas internas (olhos). */
 export type ClipMatte = { edge: number; fill: boolean };

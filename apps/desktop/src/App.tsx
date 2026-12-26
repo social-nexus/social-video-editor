@@ -9,7 +9,8 @@ import { emitTo, listen } from "@tauri-apps/api/event";
 import { EVENT_CLOSED, EVENT_EDIT, EVENT_READY, EVENT_STATE, EVENT_TRANSPORT, PREVIEW_LABEL, PREVIEW_QUERY, shareMedia, type PreviewEdit, type PreviewProject, type PreviewTransport } from "./lib/previewSync";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { AudioLines, Clapperboard, Download, Home, FolderInput, FolderOpen, FolderPlus, Image as ImageIcon, Import, Layers3, Music2, Pause, Play, Plus, Save, Settings2, Sparkles, Video, WandSparkles, X, MonitorPlay, Layers, Crop, Palette, Shuffle, Captions, SlidersHorizontal, Type, Minimize2, Expand, PictureInPicture2, LayoutGrid, ZoomIn, ZoomOut } from "lucide-react";
-import type { Caption, CaptionStyle, ClipAudio, ClipMotion, ClipGeometry, ClipPlacement, MediaItem, MediaKind, TimelineClip, TimelineState, Track, TrackKind, ClipTransition, TransitionType, ClipColor, TrackDucking, ClipText, ClipCrop, ClipLut } from "./types";
+import { DEFAULT_MARKER_COLOR, markerAt, neighborMarker, nextMarkerName, validMarkers } from "./lib/markers";
+import type { Marker, Caption, CaptionStyle, ClipAudio, ClipMotion, ClipGeometry, ClipPlacement, MediaItem, MediaKind, TimelineClip, TimelineState, Track, TrackKind, ClipTransition, TransitionType, ClipColor, TrackDucking, ClipText, ClipCrop, ClipLut } from "./types";
 import { DEFAULT_CAPTION_STYLE } from "./types";
 import { formatSeconds, formatTimecode, roundTime } from "./lib/time";
 import { appSettings } from "./lib/settings";
@@ -63,6 +64,7 @@ import type { AssemblyPlan } from "./lib/autoassemble";
 type FileInfo = { exists: boolean; size: number };
 type PreviewMode = "program" | "source";
 
+const NO_MARKERS: Marker[] = [];
 const timelineEndOf = (state: Pick<TimelineState, "clips" | "captions">) => Math.max(
   state.clips.reduce((max, clip) => Math.max(max, clipEnd(clip)), 0),
   state.captions.reduce((max, caption) => Math.max(max, caption.end), 0),
@@ -251,6 +253,11 @@ export default function App() {
   const selectedIds = useMemo(() => { const existing = new Set(clips.map((clip) => clip.id)); return selection.filter((id) => existing.has(id)); }, [selection, clips]);
   /** O clipe selecionado, quando é um só: os ajustes de clipe valem para ele. */
   const selectedClipId = selectedIds.length === 1 ? selectedIds[0] : null;
+  const markers = timeline.markers ?? NO_MARKERS;
+  const [selectedMarkerId, setSelectedMarkerId] = useState<string | null>(null);
+  const markerColorRef = useRef(DEFAULT_MARKER_COLOR);
+  // Clipe, legenda ou marcador: um tipo de seleção por vez.
+  useEffect(() => { if (selection.length || selectedCaptionId) setSelectedMarkerId(null); }, [selection, selectedCaptionId]);
 
   // Histórico de edições da timeline (trilhas + clipes). Os refs guardam o valor mais recente
   // para que várias edições no mesmo ciclo (e os atalhos de teclado) não usem estado antigo.
@@ -276,7 +283,7 @@ export default function App() {
   // Alterações não salvas: compara o que vai para o arquivo (sem durações medidas depois).
   const projectKey = useMemo(() => JSON.stringify({
     projectName, ratio, media: media.map(({ id, path, name, kind }) => ({ id, path, name, kind })),
-    tracks: timeline.tracks, clips: timeline.clips, captions: timeline.captions, captionStyle,
+    tracks: timeline.tracks, clips: timeline.clips, captions: timeline.captions, markers: timeline.markers, captionStyle,
   }), [projectName, ratio, media, timeline, captionStyle]);
   useEffect(() => { setSavedKey(projectKey); }, [cleanToken]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Projeto recuperado da cópia de segurança: ainda não foi salvo de verdade. */
@@ -511,7 +518,7 @@ export default function App() {
   }
 
   function selectTimelineClip(clip: TimelineClip | null) {
-    if (!clip) { setSelectedClipId(null); return; }
+    if (!clip) { setSelectedClipId(null); setSelectedMarkerId(null); return; }
     setSelectedCaptionId(null);
     const item = mediaOf(clip.mediaId);
     if (!item && !clip.text) return;
@@ -1470,6 +1477,46 @@ export default function App() {
     editTimeline((state) => ({ ...state, tracks: state.tracks.map((track) => track.id === trackId ? { ...track, [flag]: !track[flag] } : track) }));
   }
 
+  // ---- Marcadores ----------------------------------------------------------------
+  function editMarkers(updater: (current: Marker[]) => Marker[], mergeKey?: string) {
+    editTimeline((state) => ({ ...state, markers: updater(state.markers ?? []) }), mergeKey);
+  }
+
+  function selectMarker(marker: Marker, goTo = true) {
+    setSelection([]);
+    setSelectedCaptionId(null);
+    setSelectedMarkerId(marker.id);
+    if (goTo) movePlayhead(marker.time);
+  }
+
+  /** Marca o instante do playhead (se já houver um marcador ali, seleciona). */
+  function addMarker() {
+    const time = roundTime(playheadRef.current), current = timelineRef.current.markers ?? [];
+    const existing = markerAt(current, time);
+    if (existing) { selectMarker(existing, false); setNotice("Já existe um marcador neste ponto."); return; }
+    const marker: Marker = { id: crypto.randomUUID(), time, name: nextMarkerName(current), color: markerColorRef.current };
+    editMarkers((list) => [...list, marker]);
+    selectMarker(marker, false);
+    setNotice(`“${marker.name}” criado em ${formatTimecode(time)}.`);
+  }
+
+  function updateMarker(id: string, change: Partial<Marker>, mergeKey?: string) {
+    if (change.color) markerColorRef.current = change.color;
+    editMarkers((list) => list.map((marker) => marker.id === id ? { ...marker, ...change, id } : marker), mergeKey);
+  }
+
+  function removeMarker(id: string) {
+    editMarkers((list) => list.filter((marker) => marker.id !== id));
+    setSelectedMarkerId(null);
+    setNotice("Marcador removido. Ctrl+Z desfaz.");
+  }
+
+  function goToMarker(direction: -1 | 1) {
+    const marker = neighborMarker(timelineRef.current.markers ?? [], playheadRef.current, direction);
+    if (marker) selectMarker(marker);
+    else setNotice(direction > 0 ? "Não há marcador depois deste ponto." : "Não há marcador antes deste ponto.");
+  }
+
   // ---- Legendas -----------------------------------------------------------------
   function editCaptions(updater: (current: Caption[]) => Caption[], mergeKey?: string) {
     editTimeline((state) => {
@@ -1629,10 +1676,12 @@ export default function App() {
     else if (ctrl && key === "a") selectAllClips();
     else if (ctrl && key === "g") { if (event.shiftKey) ungroupSelected(); else groupSelected(); }
     else if (ctrl && key === "v") pasteAtPlayhead();
+    else if (ctrl && (key === "arrowleft" || key === "arrowright")) goToMarker(key === "arrowleft" ? -1 : 1);
     else if (ctrl) return;
     else if (key === " ") togglePlay();
-    else if (key === "delete" || key === "backspace") { if (selectedCaptionId) removeCaption(selectedCaptionId); else removeSelected(); }
+    else if (key === "delete" || key === "backspace") { if (selectedCaptionId) removeCaption(selectedCaptionId); else if (selectedMarkerId && markers.some((marker) => marker.id === selectedMarkerId)) removeMarker(selectedMarkerId); else removeSelected(); }
     else if (key === "s") splitAtPlayhead();
+    else if (key === "m") { if (!event.repeat) addMarker(); }
     else if (key === "r") toggleRipple();
     else if (key === "arrowleft" && event.altKey) nudgeSelected(-step);
     else if (key === "arrowright" && event.altKey) nudgeSelected(step);
@@ -1641,7 +1690,7 @@ export default function App() {
     else if (key === "home") movePlayhead(0);
     else if (key === "end") movePlayhead(roundTime(timelineEndOf(timelineRef.current)));
     else if (key === "escape" && previewExpanded) void exitExpandedPreview();
-    else if (key === "escape") { setSelectedClipId(null); setSelectedCaptionId(null); }
+    else if (key === "escape") { setSelectedClipId(null); setSelectedMarkerId(null); setSelectedCaptionId(null); }
     else if (key === "f" && !ctrl) void toggleFullscreenPreview();
     else return;
     event.preventDefault();
@@ -1662,7 +1711,7 @@ export default function App() {
     return {
       format: "sveproj", schemaVersion: 1, projectName: name, ratio,
       media: media.map(({ id, name, kind, size, path, duration }) => ({ id, name, kind, size, path, duration: duration ?? null })),
-      tracks, clips, captions, captionStyle, note: "Projeto com caminhos absolutos para mídia. Se arquivos forem movidos, use Relinkar na biblioteca.",
+      tracks, clips, captions, markers, captionStyle, note: "Projeto com caminhos absolutos para mídia. Se arquivos forem movidos, use Relinkar na biblioteca.",
     };
   }
 
@@ -1877,8 +1926,9 @@ export default function App() {
           ...(Number.isFinite(x) && Number.isFinite(y) ? { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) } : {}) }];
       }));
       setCaptionStyle(validCaptionStyle(data.captionStyle, DEFAULT_CAPTION_STYLE));
-      setTimelineNow({ tracks: restoredTracks, clips: restoredClips, captions: restoredCaptions });
+      setTimelineNow({ tracks: restoredTracks, clips: restoredClips, captions: restoredCaptions, markers: validMarkers(data.markers) });
       setSelectedCaptionId(null);
+      setSelectedMarkerId(null);
       applyHistory(emptyHistory());
       clipboardRef.current = [];
       setSelectedClipId(null);
@@ -2244,6 +2294,12 @@ export default function App() {
             onRemoveCaption={removeCaption}
             onToggleCaptions={() => setCaptionStyle((style) => ({ ...style, visible: !style.visible }))}
             selectedIds={selectedIds}
+            markers={markers}
+            selectedMarkerId={selectedMarkerId}
+            onAddMarker={addMarker}
+            onSelectMarker={selectMarker}
+            onUpdateMarker={updateMarker}
+            onRemoveMarker={removeMarker}
             onSelectClips={selectTimelineClips}
             onMoveClips={moveClips}
             onRemoveSelected={removeSelected}

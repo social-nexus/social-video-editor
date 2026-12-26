@@ -18,7 +18,7 @@
 .timeline-playhead{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--orange);pointer-events:none;z-index:4;box-shadow:0 0 6px #fb923c88}
 .timeline-playhead::before{content:"";position:absolute;top:0;left:-5px;border:6px solid transparent;border-top:8px solid var(--orange)}
 .timeline-timecode{font:600 11px ui-monospace,SFMono-Regular,Consolas,monospace;color:#fdba74;background:#1b1b23;border:1px solid #30303a;border-radius:6px;padding:6px 8px;min-width:74px;text-align:center}
-.zoom-controls{display:flex;align-items:center;gap:4px}.zoom-controls input{width:80px;accent-color:var(--pink)}.icon-button:disabled{opacity:.35;cursor:not-allowed}
+.zoom-controls{display:flex;align-items:center;gap:4px}.zoom-controls input{width:60px;accent-color:var(--pink)}.icon-button:disabled{opacity:.35;cursor:not-allowed}
 .timeline-ruler{overflow:hidden}
 .edit-controls{display:flex;align-items:center;gap:4px;padding-right:6px;border-right:1px solid #292932}
 .timeline-toolbar{height:auto;min-height:58px;flex-wrap:wrap;gap:6px}.timeline-actions{flex-wrap:wrap;justify-content:flex-end;row-gap:6px}
@@ -430,6 +430,17 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 @keyframes rec-blink { 50% { opacity: .35; } }
 .chroma-title { margin-top: 14px; }
 .timeline-clip .clip-group { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; z-index: 1; pointer-events: none; }
+.ruler-head { position: sticky; top: 0; z-index: 6; background: #15151b; }
+.marker-row { display: flex; height: 18px; border-bottom: 1px solid #30303a; }
+.marker-corner { width: 104px; flex: none; position: sticky; left: 0; z-index: 7; background: #15151b; display: flex; align-items: center; gap: 4px; padding-left: 4px; font-size: 9px; color: #858591; }
+.marker-lane { position: relative; overflow: hidden; cursor: col-resize; }
+.timeline-marker { position: absolute; top: 1px; height: 15px; max-width: 160px; min-width: 9px; padding: 0 6px 0 4px; border: 0; border-left: 2px solid var(--marker); border-radius: 0 4px 4px 0; background: color-mix(in srgb, var(--marker) 30%, #15151b); color: #f2f2f5; font-size: 9px; line-height: 15px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: grab; touch-action: none; user-select: none; }
+.timeline-marker.selected { background: var(--marker); color: #101014; font-weight: 700; z-index: 1; }
+.marker-line { position: absolute; top: 0; bottom: 0; width: 1px; pointer-events: none; z-index: 2; opacity: .55; }
+.clip-edit-controls .marker-name-input { width: 170px; text-align: left; }
+.marker-colors { display: inline-flex; gap: 5px; align-items: center; }
+.marker-colors button { width: 14px; height: 14px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; }
+.marker-colors button.on { outline: 2px solid #fff; outline-offset: 1px; }
 .timeline-marquee { position: absolute; z-index: 5; pointer-events: none; border: 1px solid #ec4899; background: rgba(236, 72, 153, .14); border-radius: 2px; }
 .matte-note { margin: 2px 0 6px; font-size: 10px; line-height: 1.5; color: #8b8b96; }
 .matte-job { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 10px; color: #b4b4be; }

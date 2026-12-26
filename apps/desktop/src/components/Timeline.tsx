@@ -4,10 +4,10 @@ import { effectiveAnimations } from "../lib/animations";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import ClipThumbs, { THUMB_MIN_HEIGHT } from "./ClipThumbs";
 import {
-  AudioLines, ChevronDown, Copy, Eye, EyeOff, Film, Lock, LockOpen, Magnet, Maximize2, Plus, Redo2, Scissors,
+  AudioLines, Bookmark, ChevronDown, Copy, Eye, EyeOff, Film, Lock, LockOpen, Magnet, Maximize2, Plus, Redo2, Scissors,
   Crop as CropIcon, Group, Mic, SquareSplitHorizontal, Unlink, Trash2, Type, Undo2, Ungroup, Volume2, VolumeX, X, ZoomIn, ZoomOut,
 } from "lucide-react";
-import type { Caption, ClipAudio, ClipGeometry, MediaItem, TimelineClip, Track, TrackKind } from "../types";
+import type { Marker, Caption, ClipAudio, ClipGeometry, MediaItem, TimelineClip, Track, TrackKind } from "../types";
 import { formatSeconds, formatTimecode, parseSeconds, roundTime } from "../lib/time";
 import {
   applyClipDrag, clampClipDuration, clipEnd, clipSpeed, maxClipDuration, nearestSnap, rippleFollowers, rippleTrim, rulerStep, snapTargetsFor, sourceDurationOf,
@@ -16,6 +16,7 @@ import {
 import { freeBounds, trackKindFor, trackLabel , DEFAULT_TRACK_HEIGHT, TRACK_HEIGHT_PRESETS, trackHeight } from "../lib/tracks";
 import { activeGroups, expandGroups, groupTrackOffset, rangeSelection, shiftGroup, toggleGroup } from "../lib/selection";
 import { clipVolume, effectiveFades, formatPercent, trackVolume } from "../lib/audio";
+import MarkerBar from "./MarkerBar";
 import ClipWaveform from "./ClipWaveform";
 import CaptionLane, { CaptionEditBar } from "./CaptionLane";
 import { previousAdjacent, TRANSITION_TYPES } from "../lib/transitions";
@@ -68,6 +69,13 @@ type Props = {
   tracks: Track[];
   clips: TimelineClip[];
   selectedIds: string[];
+  markers: Marker[];
+  selectedMarkerId: string | null;
+  onAddMarker: () => void;
+  /** Seleciona o marcador e leva o playhead até ele. */
+  onSelectMarker: (marker: Marker) => void;
+  onUpdateMarker: (id: string, change: Partial<Marker>, mergeKey?: string) => void;
+  onRemoveMarker: (id: string) => void;
   onSelectClips: (ids: string[]) => void;
   /** Fim de um arraste com vários clipes (já com tempo e trilha novos). */
   onMoveClips: (moved: TimelineClip[]) => void;
@@ -143,6 +151,8 @@ export default function Timeline(props: Props) {
   const soloRef = useRef<string | null>(null);
   const lastPressRef = useRef<{ clipId: string; x: number; y: number; at: number } | null>(null);
   const swallowClickRef = useRef(false);
+  const [markerDrag, setMarkerDrag] = useState<{ id: string; time: number } | null>(null);
+  const markerTimes = props.markers.map((marker) => marker.time);
   const tracksRef = useRef<HTMLDivElement>(null);
   const [marquee, setMarquee] = useState<Marquee | null>(null);
   const marqueeRef = useRef<Marquee | null>(null);
@@ -200,9 +210,10 @@ export default function Timeline(props: Props) {
     clips.reduce((max, clip) => Math.max(max, clipEnd(geometryOf(clip))), 0),
     props.captions.reduce((max, caption) => Math.max(max, caption.end), 0),
   );
+  const selectedMarker = props.markers.find((marker) => marker.id === props.selectedMarkerId) ?? null;
   const selectedCaption = props.captions.find((caption) => caption.id === props.selectedCaptionId) ?? null;
   // A faixa ocupa pelo menos a área visível; cresce com o conteúdo (+4 s de folga).
-  const laneWidth = Math.max(viewportWidth - LANE_X - 12, (Math.max(totalDuration, playhead) + 4) * pps);
+  const laneWidth = Math.max(viewportWidth - LANE_X - 12, (Math.max(totalDuration, playhead, ...markerTimes) + 4) * pps);
   const step = rulerStep(pps);
   const stepPx = step * pps;
   const tickCount = Math.floor(laneWidth / stepPx) + 1;
@@ -264,7 +275,7 @@ export default function Timeline(props: Props) {
       trackId: clip.trackId, trackKind: track?.kind ?? trackKindFor(mediaById.get(clip.mediaId)?.kind ?? "video"),
       sourceDuration: sourceDurationOf(mediaById.get(clip.mediaId)),
       // Em cascata, os seguintes andam junto: não servem de ímã.
-      snapTargets: snapTargetsFor(clip.id, ripple ? clips.filter((other) => !followers.has(other.id)) : group.length ? clips.filter((other) => !chosenSet.has(other.id)) : clips, playhead),
+      snapTargets: snapTargetsFor(clip.id, ripple ? clips.filter((other) => !followers.has(other.id)) : group.length ? clips.filter((other) => !chosenSet.has(other.id)) : clips, playhead).concat(markerTimes),
       minStart: bounds.minStart, maxEnd: bounds.maxEnd, speed: clipSpeed(clip),
     };
     dragRef.current = state;
@@ -369,7 +380,7 @@ export default function Timeline(props: Props) {
     if (track?.locked) return { spot: null, info: "Trilha travada" };
     const raw = Math.max(0, (x - lane.getBoundingClientRect().left) / pps);
     // Ímã: o começo ou o fim encosta em bordas de clipes, no playhead ou no 0.
-    const targets = snapTargetsFor("", clips, playhead);
+    const targets = snapTargetsFor("", clips, playhead).concat(markerTimes);
     const threshold = SNAP_PX / pps;
     const snapStart = nearestSnap(raw, targets, threshold);
     const snapEnd = nearestSnap(raw + payload.duration, targets, threshold);
@@ -419,6 +430,44 @@ export default function Timeline(props: Props) {
   function scrubMove(event: ReactPointerEvent<HTMLElement>) {
     if (event.currentTarget.hasPointerCapture(event.pointerId)) props.onPlayheadChange(timeAtPointer(event));
   }
+
+  // ---- Marcadores ----------------------------------------------------------------
+  /** Clique seleciona e leva o playhead; arrastar muda o tempo (gruda nas bordas dos clipes; Alt desliga). */
+  function beginMarkerDrag(event: ReactPointerEvent<HTMLElement>, marker: Marker) {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    event.preventDefault();
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    const startX = event.clientX;
+    let time: number | null = null;
+    const targets = snapTargetsFor("", clips, playhead).concat(props.markers.filter((entry) => entry.id !== marker.id).map((entry) => entry.time));
+    const move = (e: PointerEvent) => {
+      const dx = e.clientX - startX;
+      if (time === null && Math.abs(dx) < DRAG_START_PX) return;
+      const raw = Math.max(0, marker.time + dx / pps);
+      time = roundTime(e.altKey ? raw : nearestSnap(raw, targets, SNAP_PX / pps) ?? raw);
+      setMarkerDrag({ id: marker.id, time });
+    };
+    const finish = (commit: boolean) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", key);
+      setMarkerDrag(null);
+      if (!commit) return;
+      if (time !== null && time !== marker.time) propsRef.current.onUpdateMarker(marker.id, { time });
+      propsRef.current.onSelectMarker({ ...marker, time: time ?? marker.time });
+    };
+    const up = () => finish(true);
+    const cancel = () => finish(false);
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") finish(false); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", key);
+  }
+
+  const markerTime = (marker: Marker) => markerDrag?.id === marker.id ? markerDrag.time : marker.time;
 
   // ---- Área vazia: clique leva o playhead, arraste seleciona com um retângulo --------
   function beginMarquee(event: ReactPointerEvent<HTMLElement>, lane: boolean) {
@@ -660,6 +709,7 @@ export default function Timeline(props: Props) {
             <button className={`icon-button small ripple-toggle ${props.ripple ? "on" : ""}`} aria-pressed={props.ripple} onClick={props.onToggleRipple}
               title={props.ripple ? "Edição em cascata LIGADA (R): aparar ou remover um clipe puxa os seguintes da trilha, sem deixar buraco. Clique para desligar."
                 : "Edição em cascata desligada (R): clique para ligar — aparar ou remover um clipe puxa os seguintes da trilha, sem deixar buraco."}><Magnet size={14} /></button>
+            <button className="icon-button small" title="Marcador no playhead (M) · Ctrl+← e Ctrl+→ vão de um marcador ao outro" onClick={props.onAddMarker}><Bookmark size={14} /></button>
             <button className="icon-button small record-toggle" title="Gravar narração pelo microfone, a partir do playhead" onClick={props.onRecord}><Mic size={14} /></button>
           </div>
           <span className="timeline-timecode" title="Posição do playhead (← → move, Shift = 1s)">{formatTimecode(playhead)}</span>
@@ -719,6 +769,7 @@ export default function Timeline(props: Props) {
           <button className="button secondary compact" title="Remover clipe da timeline" onClick={() => props.onRemoveClip(selectedClip.id)}><X size={12} /> Remover</button>
         </>}
       </div>}
+      {selectedMarker && <MarkerBar marker={selectedMarker} markers={props.markers} onChange={props.onUpdateMarker} onSelect={props.onSelectMarker} onRemove={props.onRemoveMarker} onNotice={props.onNotice} />}
       {selectedCaption && <CaptionEditBar caption={selectedCaption} onChange={props.onUpdateCaption} onRemove={props.onRemoveCaption} onNotice={props.onNotice} onResetPosition={props.onResetCaptionPosition} />}
       {selectedClip && selectedHasSound && !selectedLocked && <div className="clip-edit-controls clip-audio-controls">
         <span><Volume2 size={11} /> Som</span>
@@ -740,11 +791,21 @@ export default function Timeline(props: Props) {
 
       <div className="timeline-scroll" ref={scrollRef} onPointerDown={(event) => beginMarquee(event, false)}>
         <div className="timeline-tracks" ref={tracksRef} onPointerDown={(event) => beginMarquee(event, false)} style={{ width: laneWidth + TRACK_LABEL_PX }}>
+          <div className="ruler-head">
           <div className="ruler-row">
             <div className="ruler-corner" />
             <div className="timeline-ruler" style={{ width: laneWidth }} onPointerDown={scrubStart} onPointerMove={scrubMove}>
               {Array.from({ length: tickCount }, (_, i) => <span key={i} style={{ left: i * stepPx }}>{formatTimecode(i * step)}</span>)}
             </div>
+          </div>
+          {props.markers.length > 0 && <div className="marker-row">
+            <div className="marker-corner"><Bookmark size={10} /> Marcadores</div>
+            <div className="marker-lane" style={{ width: laneWidth }} onPointerDown={scrubStart} onPointerMove={scrubMove}>
+              {props.markers.map((marker) => <button key={marker.id} data-marker-id={marker.id} style={{ left: markerTime(marker) * pps, "--marker": marker.color } as CSSProperties}
+                className={`timeline-marker ${marker.id === props.selectedMarkerId ? "selected" : ""}`} title={`${marker.name || "Marcador"} · ${formatTimecode(markerTime(marker))} (arraste para mover)`}
+                onPointerDown={(event) => beginMarkerDrag(event, marker)}>{marker.name}</button>)}
+            </div>
+          </div>}
           </div>
           {orderedTracks.map((track) => {
             const dropTarget = drag?.moved && drag.trackId === track.id && drag.mode === "move";
@@ -769,6 +830,7 @@ export default function Timeline(props: Props) {
             onSelect={(id) => { props.onSelectCaption(id); if (id) props.onSelectClip(null); }}
             onChange={props.onUpdateCaption} onAdd={props.onAddCaption} onToggleVisible={props.onToggleCaptions}
             onPlayheadChange={props.onPlayheadChange} />
+          {props.markers.map((marker) => <div key={marker.id} className="marker-line" style={{ left: TRACK_LABEL_PX + markerTime(marker) * pps, background: marker.color }} />)}
           {marquee?.active && <div className="timeline-marquee" style={{ left: Math.min(marquee.x0, marquee.x1), top: Math.min(marquee.y0, marquee.y1), width: Math.abs(marquee.x1 - marquee.x0), height: Math.abs(marquee.y1 - marquee.y0) }} />}
           <div className="timeline-playhead" style={{ left: TRACK_LABEL_PX + playhead * pps }} />
         </div>
