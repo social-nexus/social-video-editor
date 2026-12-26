@@ -8,7 +8,7 @@ Versão atual: **0.1.0**, testada no Windows 11.
 
 ### 1. Instale o editor
 
-Baixe o `Social Video Editor_0.1.0_x64-setup.exe` na página de [Releases](https://github.com/social-nexus/social-video-editor/releases) e abra.
+Baixe o arquivo que termina em `-setup.exe` na página de [Releases](https://github.com/social-nexus/social-video-editor/releases) e abra.
 
 O instalador ainda não tem assinatura digital, então o Windows pode mostrar o aviso "O Windows protegeu o computador". Baixe somente da página acima.
 
