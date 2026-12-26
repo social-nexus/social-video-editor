@@ -55,6 +55,8 @@ export type TimelineClip = {
   /** Fade de entrada / saída do som, em segundos. Ausente = sem fade. */
   fadeIn?: number;
   fadeOut?: number;
+  /** Melhorar voz: menos ruído, voz mais clara e volume parelho (cópia do som na pasta do app). Ausente = som original. */
+  voice?: VoiceLevel;
   /** Encaixar (mídia inteira) ou preencher o quadro. Ausente = encaixar. */
   fit?: ClipFit;
   /** Movimento de câmera (Ken Burns). Ausente = parado. */
@@ -89,6 +91,8 @@ export type TimelineClip = {
   /** Clipe de texto (título, chamada…): desenhado pelo editor, sem arquivo de mídia (mediaId vazio). */
   text?: ClipText;
 };
+
+export type VoiceLevel = "light" | "medium" | "strong";
 
 /** Corte de um clipe: canto de cima à esquerda (x, y) e tamanho (w, h), em frações da mídia original. */
 export type ClipCrop = { x: number; y: number; w: number; h: number };

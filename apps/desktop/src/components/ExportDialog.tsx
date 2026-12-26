@@ -15,6 +15,7 @@ import {
 import { formatTimecode } from "../lib/time";
 import { prepareLuts } from "../lib/lutStore";
 import { prepareMattes } from "../lib/matteStore";
+import { prepareVoices } from "../lib/voiceStore";
 import { buildEdl, buildFcpXml, type MediaDetails } from "../lib/interchange";
 
 type Props = {
@@ -138,7 +139,8 @@ export default function ExportDialog({ state, media, captionStyle, ratio, projec
       const luts = await prepareLuts(state);
       const { mattes, missing } = await prepareMattes(state, media);
       if (missing) throw new Error(`${missing === 1 ? "1 clipe está" : `${missing} clipes estão`} com "Remover fundo" ligado, mas sem a análise deste trecho. Selecione o clipe, abra a aba Cor e clique em "Analisar" (ou desligue a opção).`);
-      const plan = buildRenderPlan(state, media, probes, settings, duration, captionsForExport, texts, captionFont, luts, mattes);
+      const voices = await prepareVoices(state, media);
+      const plan = buildRenderPlan(state, media, probes, settings, duration, captionsForExport, texts, captionFont, luts, mattes, voices);
       outputRef.current = target;
       setPhase({ kind: "rendering", done: 0, startedAt: Date.now() });
       await invoke("start_render", { job: { ffmpeg: ffmpeg.path, inputs: plan.inputs, filter: plan.filter, outputArgs: plan.outputArgs, output: target, sources: plan.sources, ass: plan.ass, bundledCaptionFont: Boolean(fontFile) } });

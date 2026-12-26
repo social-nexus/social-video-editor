@@ -10,11 +10,13 @@ import { EVENT_CLOSED, EVENT_EDIT, EVENT_READY, EVENT_STATE, EVENT_TRANSPORT, PR
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { AudioLines, Clapperboard, Download, Home, FolderInput, FolderOpen, FolderPlus, Image as ImageIcon, Import, Layers3, Music2, Pause, Play, Plus, Save, Settings2, Sparkles, Video, WandSparkles, X, MonitorPlay, Layers, Crop, Palette, Shuffle, Captions, SlidersHorizontal, Type, Minimize2, Expand, PictureInPicture2, LayoutGrid, ZoomIn, ZoomOut } from "lucide-react";
 import { DEFAULT_MARKER_COLOR, markerAt, neighborMarker, nextMarkerName, validMarkers } from "./lib/markers";
-import type { Marker, Caption, CaptionStyle, ClipAudio, ClipMotion, ClipGeometry, ClipPlacement, MediaItem, MediaKind, TimelineClip, TimelineState, Track, TrackKind, ClipTransition, TransitionType, ClipColor, TrackDucking, ClipText, ClipCrop, ClipLut } from "./types";
+import type { Marker, Caption, CaptionStyle, ClipAudio, ClipMotion, ClipGeometry, ClipPlacement, MediaItem, MediaKind, TimelineClip, VoiceLevel, TimelineState, Track, TrackKind, ClipTransition, TransitionType, ClipColor, TrackDucking, ClipText, ClipCrop, ClipLut } from "./types";
 import { DEFAULT_CAPTION_STYLE } from "./types";
 import { formatSeconds, formatTimecode, roundTime } from "./lib/time";
 import { appSettings } from "./lib/settings";
 import { fileNameOf, formatSize, kindFromFileName, kindOfFile, MEDIA_EXTENSIONS, probeMediaDuration } from "./lib/media";
+import { useVoicePreparation } from "./lib/voiceStore";
+import { validVoice } from "./lib/voice";
 import SilenceDialog, { type SilenceCut } from "./components/SilenceDialog";
 import { applyCuts, linkedClips, timeAfterCuts } from "./lib/silence";
 import { groupClips, nudgeRoom, pasteCopies, placeClips, regroupAfterSplit, removeClips, renewGroups, ungroupClips } from "./lib/selection";
@@ -793,11 +795,11 @@ export default function App() {
       if (!trackId) { const track = newTrack("audio"); tracks = [...tracks, track]; trackId = track.id; created = true; }
       const sound: TimelineClip = { id: audioId, mediaId: clip.mediaId, trackId, start: clip.start, duration: clip.duration, inPoint: clip.inPoint,
         ...(clip.group ? { group: clip.group } : {}),
-        ...(clip.speed ? { speed: clip.speed } : {}), ...(clip.volume !== undefined ? { volume: clip.volume } : {}),
+        ...(clip.speed ? { speed: clip.speed } : {}), ...(clip.volume !== undefined ? { volume: clip.volume } : {}), ...(clip.voice ? { voice: clip.voice } : {}),
         ...(clip.fadeIn ? { fadeIn: clip.fadeIn } : {}), ...(clip.fadeOut ? { fadeOut: clip.fadeOut } : {}) };
       const muted = state.clips.map((entry) => {
         if (entry.id !== clipId) return entry;
-        const { fadeIn: _in, fadeOut: _out, ...rest } = entry;
+        const { fadeIn: _in, fadeOut: _out, voice: _voice, ...rest } = entry;
         return { ...rest, volume: 0 };
       });
       return { ...state, tracks, clips: [...muted, sound] };
@@ -1479,6 +1481,19 @@ export default function App() {
     editTimeline((state) => ({ ...state, tracks: state.tracks.map((track) => track.id === trackId ? { ...track, [flag]: !track[flag] } : track) }));
   }
 
+  // ---- Melhorar voz --------------------------------------------------------------
+  useVoicePreparation(timeline, media);
+
+  /** Liga, troca a força ou desliga (null) nos clipes com som; os outros da lista ficam como estão. */
+  function setVoice(clipIds: string[], level: VoiceLevel | null) {
+    const ids = new Set(clipIds);
+    editClips((current) => current.map((clip) => {
+      if (!ids.has(clip.id) || clip.text || isLocked(clip.trackId) || clip.voice === (level ?? undefined)) return clip;
+      const { voice: _voice, ...rest } = clip;
+      return level ? { ...rest, voice: level } : rest;
+    }));
+  }
+
   // ---- Cortar silêncio -----------------------------------------------------------
   const [silenceClipId, setSilenceClipId] = useState<string | null>(null);
   const silenceClip = clips.find((clip) => clip.id === silenceClipId) ?? null;
@@ -1928,6 +1943,7 @@ export default function App() {
           ...(!text && validAmount(clip.backdrop) ? { backdrop: validAmount(clip.backdrop)! } : {}),
           ...(!text && validLut(clip.lut) ? { lut: validLut(clip.lut)! } : {}),
           ...(!text && validCrop(clip.crop) ? { crop: validCrop(clip.crop)! } : {}),
+          ...(!text && validVoice(clip.voice) ? { voice: validVoice(clip.voice)! } : {}),
           ...(typeof clip.group === "string" && clip.group ? { group: clip.group } : {}),
           start: Math.max(0, start), duration, inPoint: Number.isFinite(inPoint) ? Math.max(0, inPoint) : 0,
           ...(Number.isFinite(speed) && speed > 0 && speed !== 1 ? { speed } : {}),
@@ -2366,6 +2382,7 @@ export default function App() {
             onOpenCrop={(clipId) => void openCropEditor(clipId)}
             onDetachAudio={detachAudio}
             onCutSilence={openSilence}
+            onSetVoice={setVoice}
             onRecord={() => { setPlaying(false); setRecordOpen(true); }}
             onRippleTrim={rippleTrimClip}
             onPlayheadChange={movePlayhead}

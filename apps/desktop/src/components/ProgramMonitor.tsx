@@ -5,6 +5,8 @@ import { Fragment } from "react";
 import type { ClipPlacement, MediaItem, TimelineClip, Track } from "../types";
 import { clipsAt } from "../lib/tracks";
 import { runIds } from "../lib/runs";
+import { catchUpRate } from "../lib/previewSync";
+import { useVoices, voiceUrl } from "../lib/voiceStore";
 import { clipSpeed } from "../lib/timeline";
 import { activeDucking, clipGainAt, duckGainAt, trackAudible, trackVolume, voiceRanges } from "../lib/audio";
 import { clipFrameAt, DEFAULT_FIT, frameTransform } from "../lib/effects";
@@ -55,6 +57,7 @@ type SyncedMediaProps = {
 function SyncedMedia({ kind, url, clip, playhead, playing, muted, volume, visible, style, onAspect, onElement, crossOrigin }: SyncedMediaProps) {
   const ref = useRef<HTMLVideoElement & HTMLAudioElement>(null);
   const lastClip = useRef(clip.id);
+  const correcting = useRef(false);
   const speed = clipSpeed(clip);
   const expected = Math.max(0, clip.inPoint + (playhead - clip.start) * speed);
 
@@ -67,7 +70,12 @@ function SyncedMedia({ kind, url, clip, playhead, playing, muted, volume, visibl
     element.muted = muted;
     const level = Math.min(1, Math.max(0, volume));
     if (Math.abs(element.volume - level) > 0.001) element.volume = level;
-    if (element.playbackRate !== speed) element.playbackRate = speed;
+    // Vídeo com o próprio som não precisa: os dois andam juntos.
+    const drift = expected - element.currentTime;
+    const catchUp = playing && !element.paused && !element.seeking && (kind === "audio" || muted) ? catchUpRate(drift / speed, correcting.current, muted) : 1;
+    correcting.current = catchUp !== 1;
+    const rate = Math.round(speed * catchUp * 100) / 100;
+    if (element.playbackRate !== rate) element.playbackRate = rate;
     if (!playing) {
       if (!element.paused) element.pause();
       if (Math.abs(element.currentTime - expected) > PAUSED_TOLERANCE) element.currentTime = expected;
@@ -419,11 +427,15 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
       { ...layer, incoming: transitionLook(effective.transition.type, p), motion: motion.in, pixel: pixels.in }];
   });
 
+  // Melhorar voz: o som vem da cópia melhorada, num elemento próprio (o vídeo fica mudo).
+  const { files: voiceFiles } = useVoices();
+  const voiceOf = (clip: TimelineClip) => voiceUrl(voiceFiles, clip, mediaById.get(clip.mediaId));
+
   // Fontes de som: vídeos (exceto os visíveis, que já tocam no próprio elemento) e áudios.
   const sounds = active.filter((clip) => {
     const item = playable(clip);
     const track = trackById.get(clip.trackId);
-    return !layerIds.has(clip.id) && item && item.kind !== "image" && track && audible(track);
+    return (!layerIds.has(clip.id) || voiceOf(clip)) && item && item.kind !== "image" && track && audible(track);
   });
 
   // Bloco do Pixelar em px do preview (mesma fração da largura que a exportação usa); < 2 px = nítido.
@@ -643,7 +655,7 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
             </>
           : <>
               <SyncedMedia key={keyedUrl ? "keyed" : "plain"} kind="video" url={keyedUrl ?? item.url} clip={clip} playhead={playhead} playing={playing}
-                muted={silent || !audible(track) || Boolean(outgoing)} volume={gainOf(clip)} visible={!keyedUrl} style={style}
+                muted={silent || !audible(track) || Boolean(outgoing) || Boolean(voiceOf(clip))} volume={gainOf(clip)} visible={!keyedUrl} style={style}
                 onAspect={(aspect) => rememberAspect(item.id, aspect)} onElement={(video) => setSource(runOf(clip), video)} />
               {keyedUrl && <EffectCanvas source={sources.get(runOf(clip)) ?? null} {...effects} matte={matteFor(clip)} edge={clip.matte?.edge} style={style} />}
             </>}
@@ -660,7 +672,8 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
     })}
     {sounds.map((clip) => {
       const item = playable(clip)!;
-      return <SyncedMedia key={runOf(clip)} kind={item.kind === "audio" ? "audio" : "video"} url={item.url} clip={clip}
+      const improved = voiceOf(clip);
+      return <SyncedMedia key={improved ? `${runOf(clip)}|${improved}` : runOf(clip)} kind={improved || item.kind === "audio" ? "audio" : "video"} url={improved ?? item.url} clip={clip}
         playhead={playhead} playing={playing} muted={Boolean(silent)} volume={gainOf(clip)} visible={false} />;
     })}
     {/* Editando: o que passa do quadro aparece esmaecido em volta (a máscara escurece o palco). */}

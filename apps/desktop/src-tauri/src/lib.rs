@@ -6,6 +6,7 @@ mod fonts;
 mod loudness;
 mod matte;
 mod render;
+mod voice;
 
 #[derive(serde::Serialize)]
 struct MediaFileInfo {
@@ -233,7 +234,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_version, save_project_file, read_project_file, media_file_info, list_media_files, read_text_file, write_text_file, paths_exist, autosave_write, autosave_list, autosave_remove, save_recording, read_media_file, open_link,
             render::ffmpeg_info, render::probe_media, render::media_details, render::start_render, render::cancel_render, render::media_thumbnail, render::media_frame,
-            matte::matte_model, matte::matte_begin, matte::matte_next, matte::matte_put, matte::matte_finish, matte::matte_cancel, matte::matte_list, matte::matte_read, loudness::audio_levels,
+            matte::matte_model, matte::matte_begin, matte::matte_next, matte::matte_put, matte::matte_finish, matte::matte_cancel, matte::matte_list, matte::matte_read, loudness::audio_levels, voice::voice_files, voice::voice_make,
             fonts::list_system_fonts, fonts::clear_render_files, fonts::write_render_file, fonts::caption_font
         ])
         // Fechou o editor: a janela separada do preview fecha junto (o app não fica aberto só com ela).

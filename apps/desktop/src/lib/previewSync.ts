@@ -47,3 +47,14 @@ export function transportNow(transport: PreviewTransport, now = Date.now()): num
 }
 
 export const isPreviewWindow = () => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("view") === "preview";
+
+/**
+ * Imagem e som em elementos separados: depois de um salto, um pode demorar mais que o outro para voltar a tocar.
+ * Em vez de saltar de novo, ele anda um pouco mais rápido (ou mais devagar) até alcançar o playhead.
+ * `drift` = quanto falta (s); `correcting` = já estava corrigindo. O som muda menos, para não se ouvir.
+ */
+export function catchUpRate(drift: number, correcting: boolean, silent: boolean): number {
+  if (Math.abs(drift) < (correcting ? 0.015 : 0.04)) return 1;
+  const limit = silent ? 0.25 : 0.06;
+  return 1 + Math.max(-limit, Math.min(limit, drift * 2));
+}

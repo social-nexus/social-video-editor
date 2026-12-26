@@ -13,6 +13,7 @@ import { cropFilter, isFullCrop } from "./crop";
 import { lutFilters } from "./lut";
 import { edgeFilter, type MatteInfo } from "./matteCore";
 import { blendFilters } from "./blend";
+import { voiceKey } from "./voice";
 import { joinRuns, sumExpr } from "./runs";
 import { backdropFilters, blurFilters, blurSigma } from "./blur";
 
@@ -129,6 +130,8 @@ export function buildRenderPlan(
   luts: Map<string, string> = new Map(),
   /** Recorte da IA de cada clipe com o fundo removido (por id do clipe). */
   mattes: Map<string, MatteInfo> = new Map(),
+  /** Som melhorado (voiceKey → arquivo) dos clipes com "Melhorar voz". */
+  voices: Map<string, string> = new Map(),
 ): RenderPlan {
   const { width, height, fps } = settings;
   const mediaById = new Map(media.map((item) => [item.id, item]));
@@ -184,12 +187,18 @@ export function buildRenderPlan(
     const visible = length + extension;
 
     const index = inputs.filter((arg) => arg === "-i").length;
-    if (!source.text) sources.add(item.path);
+    // Melhorar voz: o som sai da cópia (mesmos tempos da mídia); a imagem continua vindo do original.
+    const improved = hasSound && clip.voice ? voices.get(voiceKey(item.path, clip.voice)) : undefined;
+    if (improved) sources.add(improved);
+    const cut = ["-ss", num(clip.inPoint), "-t", num((pieces ? pieces[pieces.length - 1].to : visible * speed) + 0.5), "-i"];
+    if (!source.text && (showsImage || !improved)) sources.add(item.path);
     // GIF: animação repetida até o fim do clipe; outras imagens: um quadro repetido.
     if (textRender?.rate) inputs.push("-framerate", num(textRender.rate), "-start_number", "0", "-i", item.path);
     else if (item.kind === "image" && isGif(item.path)) inputs.push("-stream_loop", "-1", "-t", num(visible * speed + 0.1), "-i", item.path);
     else if (item.kind === "image") inputs.push("-loop", "1", "-framerate", String(fps), "-t", num(visible), "-i", item.path);
-    else inputs.push("-ss", num(clip.inPoint), "-t", num((pieces ? pieces[pieces.length - 1].to : visible * speed) + 0.5), "-i", item.path);
+    else if (showsImage || !improved) inputs.push(...cut, item.path);
+    const soundInput = improved ? inputs.filter((arg) => arg === "-i").length : index;
+    if (improved) inputs.push(...cut, improved);
 
     // Recorte da IA: mais uma entrada, lida nos mesmos tempos da mídia.
     const matte = showsImage && clip.matte && !source.text ? mattes.get(clip.id) : undefined;
@@ -347,11 +356,11 @@ export function buildRenderPlan(
       const label = `a${audioLabels.length}`;
       if (pieces) {
         const part = (i: number) => `${label}p${i}`;
-        chains.push(`[${index}:a]asplit=${pieces.length}${pieces.map((_, i) => `[${part(i)}]`).join("")}`,
+        chains.push(`[${soundInput}:a]asplit=${pieces.length}${pieces.map((_, i) => `[${part(i)}]`).join("")}`,
           ...pieces.map(({ from, to }, i) => `[${part(i)}]atrim=start=${num(from)}:end=${num(to)},asetpts=PTS-STARTPTS[${part(i)}t]`),
           `${pieces.map((_, i) => `[${part(i)}t]`).join("")}concat=n=${pieces.length}:v=0:a=1[${label}j]`);
       }
-      chains.push(`[${pieces ? `${label}j` : `${index}:a`}]${filters.join(",")}[${label}]`);
+      chains.push(`[${pieces ? `${label}j` : `${soundInput}:a`}]${filters.join(",")}[${label}]`);
       audioLabels.push(label);
     }
   });

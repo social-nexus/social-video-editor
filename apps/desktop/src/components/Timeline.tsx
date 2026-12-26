@@ -1,3 +1,4 @@
+import VoiceControl from "./VoiceControl";
 import { textLabel } from "../lib/text";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { effectiveAnimations } from "../lib/animations";
@@ -7,7 +8,7 @@ import {
   AudioLines, Bookmark, ChevronDown, Copy, Eye, EyeOff, Film, Lock, LockOpen, Magnet, Maximize2, Plus, Redo2, Scissors,
   Crop as CropIcon, Group, Mic, SquareSplitHorizontal, Unlink, Trash2, Type, Undo2, Ungroup, Volume2, VolumeX, X, ZoomIn, ZoomOut,
 } from "lucide-react";
-import type { Marker, Caption, ClipAudio, ClipGeometry, MediaItem, TimelineClip, Track, TrackKind } from "../types";
+import type { Marker, Caption, ClipAudio, ClipGeometry, MediaItem, TimelineClip, VoiceLevel, Track, TrackKind } from "../types";
 import { formatSeconds, formatTimecode, parseSeconds, roundTime } from "../lib/time";
 import {
   applyClipDrag, clampClipDuration, clipEnd, clipSpeed, maxClipDuration, nearestSnap, rippleFollowers, rippleTrim, rulerStep, snapTargetsFor, sourceDurationOf,
@@ -118,6 +119,8 @@ type Props = {
   onDetachAudio: (clipId: string) => void;
   /** Abre o corte automático de silêncio. */
   onCutSilence: (clipId: string) => void;
+  /** Melhorar voz: força, ou null para desligar. */
+  onSetVoice: (clipIds: string[], level: VoiceLevel | null) => void;
   onSetTrackVolume: (trackId: string, volume: number) => void;
   onPlayheadChange: (seconds: number) => void;
   onNotice: (message: string) => void;
@@ -236,6 +239,10 @@ export default function Timeline(props: Props) {
       .sort((a, b) => soundRank(a) - soundRank(b))[0] : undefined;
   function soundRank(clip: TimelineClip) { return (clipVolume(clip) === 0 ? 2 : 0) + (mediaById.get(clip.mediaId)?.kind === "audio" ? 0 : 1); }
   const silenceButton = (clipId: string) => <button className="button secondary compact" title="Achar as pausas sem fala e tirar da timeline, com prévia" onClick={() => props.onCutSilence(clipId)}><Scissors size={12} /> Cortar silêncio…</button>;
+
+  /** Selecionados que se ouvem (vídeo mudo por ter o som separado fica de fora). */
+  const voiceClips = clips.filter((clip) => selectedSet.has(clip.id) && !clip.text && clipVolume(clip) > 0 && !trackById.get(clip.trackId)?.locked
+    && ["audio", "video"].includes(mediaById.get(clip.mediaId)?.kind ?? ""));
 
   const selectedHasSound = Boolean(selectedMedia && selectedMedia.kind !== "image");
 
@@ -747,6 +754,7 @@ export default function Timeline(props: Props) {
         {(selectedGroups.size > 1 || selectedGroups.has(null)) && <button className="button secondary compact" title="Unir num grupo: clicar em um seleciona todos (Ctrl+G)" onClick={props.onGroup}><Group size={12} /> Agrupar</button>}
         {[...selectedGroups].some(Boolean) && <button className="button secondary compact" title="Desfazer o grupo (Ctrl+Shift+G)" onClick={props.onUngroup}><Ungroup size={12} /> Desagrupar</button>}
         {groupSound && silenceButton(groupSound.id)}
+        {voiceClips.length > 0 && <VoiceControl clips={voiceClips} media={mediaById} onChange={(level) => props.onSetVoice(voiceClips.map((clip) => clip.id), level)} />}
         <button className="button secondary compact" title="Remover todos os selecionados (Del)" onClick={props.onRemoveSelected}><X size={12} /> Remover</button>
       </div>}
       {selectedClip && <div className="clip-edit-controls">
@@ -792,6 +800,7 @@ export default function Timeline(props: Props) {
           onClick={() => props.onUpdateClipAudio(selectedClip.id, { volume: clipVolume(selectedClip) > 0 ? 0 : 1 })}>
           {clipVolume(selectedClip) > 0 ? <><VolumeX size={12} /> Mudo</> : <><Volume2 size={12} /> Som</>}</button>
         {silenceButton(selectedClip.id)}
+        <VoiceControl clips={[selectedClip]} media={mediaById} onChange={(level) => props.onSetVoice([selectedClip.id], level)} />
         <label>Fade in <input type="text" inputMode="decimal" aria-label="Fade de entrada em segundos" value={fadeInDraft}
           onChange={(event) => setFadeInDraft(event.target.value)} onBlur={() => commitFade("fadeIn")}
           onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />s</label>

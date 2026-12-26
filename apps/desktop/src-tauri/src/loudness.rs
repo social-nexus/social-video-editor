@@ -30,20 +30,26 @@ fn measure(mut stream: impl Read) -> std::io::Result<Vec<u8>> {
     }
 }
 
-/// Um byte por 10 ms de som; vazio = a mídia não tem som.
-#[tauri::command(async)]
-pub fn audio_levels(ffmpeg: Option<String>, path: String) -> Result<tauri::ipc::Response, String> {
+/// Volume de toda a mídia, um byte por 10 ms (vazio = sem som). `filter` = o que passar no som antes de medir.
+pub fn levels(ffmpeg: &str, path: &str, filter: &str) -> Result<Vec<u8>, String> {
     let rate = SAMPLE_RATE.to_string();
-    let mut child = command(&program_or_default(ffmpeg))
-        .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-i", &path, "-vn", "-sn", "-dn", "-map", "0:a:0?",
-            // Som que começa depois da imagem ganha o silêncio que falta: o tempo medido é o tempo do arquivo.
-            "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", &rate, "-f", "s16le", "-"])
+    // Som que começa depois da imagem ganha o silêncio que falta: o tempo medido é o tempo do arquivo.
+    let filters = if filter.is_empty() { "aresample=async=1:first_pts=0".to_string() } else { format!("aresample=async=1:first_pts=0,{filter}") };
+    let mut child = command(ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-i", path, "-vn", "-sn", "-dn", "-map", "0:a:0?",
+            "-af", &filters, "-ac", "1", "-ar", &rate, "-f", "s16le", "-"])
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
         .spawn().map_err(|_| "ffmpeg não encontrado.".to_string())?;
     let levels = child.stdout.take().ok_or("ffmpeg sem saída.".to_string()).and_then(|stdout| measure(std::io::BufReader::new(stdout)).map_err(|e| format!("Leitura do som interrompida: {e}")));
     if levels.is_err() { let _ = child.kill(); }
     let _ = child.wait();
-    levels.map(tauri::ipc::Response::new)
+    levels
+}
+
+/// Um byte por 10 ms de som; vazio = a mídia não tem som.
+#[tauri::command(async)]
+pub fn audio_levels(ffmpeg: Option<String>, path: String) -> Result<tauri::ipc::Response, String> {
+    levels(&program_or_default(ffmpeg), &path, "").map(tauri::ipc::Response::new)
 }
 
 #[cfg(test)]
