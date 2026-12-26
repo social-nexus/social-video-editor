@@ -1,6 +1,6 @@
 [package]
 name = "social-video-editor"
-version = "0.1.0"
+version = "0.2.0"
 description = "Editor de vídeo local da Social Nexus"
 authors = ["Social Nexus"]
 edition = "2021"

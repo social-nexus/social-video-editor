@@ -2,7 +2,7 @@
 
 Editor de vídeo para computador, feito para Shorts, Reels, TikTok e YouTube. Tudo roda no seu computador: suas mídias não são enviadas para nenhum servidor, e os arquivos originais nunca são alterados.
 
-Versão atual: **0.1.0**, testada no Windows 11.
+Versão atual: **0.2.0**, testada no Windows 11.
 
 ## Instalar no Windows
 
