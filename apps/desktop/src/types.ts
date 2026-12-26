@@ -70,6 +70,10 @@ export type TimelineClip = {
   color?: ClipColor;
   /** LUT de cor (.cube), aplicado antes da correção de cor. Ausente = nenhum. */
   lut?: ClipLut;
+  /** Desfoque da mídia (0–1). Ausente = nítida. */
+  blur?: number;
+  /** Fundo desfocado: a própria mídia ampliada preenche as sobras do quadro (0–1 = força). Ausente = desligado. */
+  backdrop?: number;
   /** Efeito contínuo (repete enquanto o clipe está na tela). Ausente = nenhum. */
   loop?: ClipLoop;
   /** Corte: o pedaço da mídia que aparece (frações da mídia). Ausente = inteira. */

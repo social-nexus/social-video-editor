@@ -11,6 +11,7 @@ import { loopFades } from "./loops";
 import { chromaFilters } from "./chroma";
 import { cropFilter, isFullCrop } from "./crop";
 import { lutFilters } from "./lut";
+import { backdropFilters, blurFilters, blurSigma } from "./blur";
 
 /** Qualidade da exportação (CRF do x264: menor = melhor e maior). */
 export const QUALITY_PRESETS = [
@@ -101,14 +102,16 @@ export function tempoChain(speed: number): string[] {
  * Sempre com canal de transparência (PNG transparente continua transparente).
  */
 function fitFilter(clip: TimelineClip, width: number, height: number) {
-  const pad = `format=yuva420p,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black@0`;
+  // Desfoque só na mídia, antes das sobras: a borda dela continua firme (igual ao preview).
+  const blur = clip.blur ? `${blurFilters(blurSigma(clip.blur, width, height)).join(",")},` : "";
+  const pad = `${blur}format=yuva420p,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black@0`;
   // Esticar (deforma): até as bordas nas duas direções, ou só numa (a outra fica como no encaixar).
-  if (clip.fit === "stretch") return `scale=${width}:${height}:flags=bicubic,format=yuva420p`;
+  if (clip.fit === "stretch") return `scale=${width}:${height}:flags=bicubic,${blur}format=yuva420p`;
   if (clip.fit === "stretch-x") return `scale=w=${width}:h='max(2,min(${height},trunc(${width}*ih/iw/2)*2))':flags=bicubic,${pad}`;
   if (clip.fit === "stretch-y") return `scale=w='max(2,min(${width},trunc(${height}*iw/ih/2)*2))':h=${height}:flags=bicubic,${pad}`;
   return clip.fit === "cover"
-    ? `scale=${width}:${height}:force_original_aspect_ratio=increase:flags=bicubic,crop=${width}:${height},format=yuva420p`
-    : `scale=${width}:${height}:force_original_aspect_ratio=decrease:flags=bicubic,format=yuva420p,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black@0`;
+    ? `scale=${width}:${height}:force_original_aspect_ratio=increase:flags=bicubic,crop=${width}:${height},${blur}format=yuva420p`
+    : `scale=${width}:${height}:force_original_aspect_ratio=decrease:flags=bicubic,${pad}`;
 }
 
 /**
@@ -209,23 +212,44 @@ export function buildRenderPlan(
       if (incomingTransition?.type === "pixelate") pixelTerms.push(pixelBlockExprs(`clip(t/${num(incomingTransition.duration)},0,1)`).in);
       if (outgoingTr?.type === "pixelate") pixelTerms.push(pixelBlockExprs(`clip((t-${num(length)})/${num(outgoingTr.duration)},0,1)`).out);
       const pixelate = pixelTerms.length ? `,${pixelateFilters(pixelTerms.join("+"), width, height).join(",")}` : "";
-      const prepared = `[${index}:v]${timing},fps=${fps}${hold}${cropped}${keyed}${graded}${color},${fitFilter(clip, width, height)}${pixelate},setsar=1`;
+      const backdrop = !source.text && clip.backdrop ? clip.backdrop : 0;
+      let prepared = `[${index}:v]${timing},fps=${fps}${hold}${cropped}${keyed}${graded}${color},`;
+      if (backdrop) {
+        // Fundo desfocado: a mesma mídia segue por dois caminhos, o normal (ca) e o do fundo (cb).
+        chains.push(`${prepared}split[ca${overlays}][cb${overlays}]`);
+        prepared = `[ca${overlays}]`;
+      }
+      prepared += `${fitFilter(clip, width, height)}${pixelate},setsar=1`;
       // Posição/tamanho/rotação (edição no preview): por último, por fora do movimento.
       const placed = isIdentity(clip.placement) ? { filters: [], x: "0", y: "0" } : placementFilters(clip.placement!, width, height);
-      if (!placed) return; // ficou toda fora do quadro
-      const place = placed.filters.length ? `,${placed.filters.join(",")}` : "";
+      if (!placed && !backdrop) return; // ficou toda fora do quadro
+      const place = placed?.filters.length ? `,${placed.filters.join(",")}` : "";
       const transition = effectiveTransition(clip, state.clips);
-      const transform = clipTransformExpr(clip, length, { incoming: transition?.transition, outgoing: extension > 0 ? outgoingTransition(clip, state.clips) : null });
-      if (!transform) chains.push(`${prepared}${place},setpts=PTS+${num(clip.start)}/TB[${label}]`);
+      const moves = { incoming: transition?.transition, outgoing: outgoingTr };
+      const transform = clipTransformExpr(clip, length, moves);
+      // Ken Burns e entrada/saída: em resolução dobrada (até 1080p) para o movimento não tremer.
+      const factor = width * height <= 1920 * 1080 ? 2 : 1;
+      // Com fundo desfocado, a mídia pronta (pl) ainda vai por cima dele antes de entrar na montagem.
+      const finish = backdrop ? `[pl${overlays}]` : `,setpts=PTS+${num(clip.start)}/TB[${label}]`;
+      if (!placed) chains.push(`${prepared},nullsink`);
+      else if (!transform) chains.push(`${prepared}${place}${finish}`);
       else {
-        // Ken Burns e entrada/saída: em resolução dobrada (até 1080p) para o movimento não tremer.
-        const factor = width * height <= 1920 * 1080 ? 2 : 1;
         chains.push(`${prepared}[f${overlays}]`);
         chains.push(...motionFilters(transform, `f${overlays}`, `m${overlays}`, String(overlays), { width, height, fps, length: visible, factor }));
-        chains.push(`[m${overlays}]format=yuva420p${place},setpts=PTS+${num(clip.start)}/TB[${label}]`);
+        chains.push(`[m${overlays}]format=yuva420p${place}${finish}`);
+      }
+      if (backdrop) {
+        // O fundo ocupa o quadro e só acompanha o movimento da transição (não o Ken Burns nem a posição da mídia).
+        const id = `b${overlays}`;
+        const slide = clipTransformExpr({ duration: clip.duration }, length, moves);
+        chains.push(`[cb${overlays}]${backdropFilters(backdrop, width, height).join(",")}${pixelate},setsar=1[${slide ? `f${id}` : `bk${overlays}`}]`);
+        if (slide) chains.push(...motionFilters(slide, `f${id}`, `bk${overlays}`, id, { width, height, fps, length: visible, factor }));
+        chains.push(placed
+          ? `[bk${overlays}][pl${overlays}]overlay=x='${placed.x}':y='${placed.y}':eof_action=pass,setpts=PTS+${num(clip.start)}/TB[${label}]`
+          : `[bk${overlays}]setpts=PTS+${num(clip.start)}/TB[${label}]`);
       }
       const next = `o${overlays}`;
-      const at = placed.x === "0" && placed.y === "0" ? "" : `x='${placed.x}':y='${placed.y}':`;
+      const at = backdrop || !placed || (placed.x === "0" && placed.y === "0") ? "" : `x='${placed.x}':y='${placed.y}':`;
       const overlay = `overlay=${at}eof_action=pass:enable='between(t,${num(clip.start)},${num(clip.start + visible)})'`;
       const transitionPlanes = transition ? transitionBlendExprs(transition.transition.type, clip.start, transition.transition.duration) : null;
       const transitionBlends = Boolean(transitionPlanes && transitionPlanes.some((plane) => plane !== "A"));

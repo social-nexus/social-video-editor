@@ -6,6 +6,7 @@ import { Clapperboard, Crop, Move, Palette, Shuffle, Sparkles } from "lucide-rea
 import { cleanColor, COLOR_FIELDS, COLOR_PRESETS, isNeutralColor, matchingColorPreset, NEUTRAL_COLOR } from "../lib/color";
 import type { ClipChroma, ClipCrop, ClipLoop, ClipLut, LoopType } from "../types";
 import { cleanStrength } from "../lib/lut";
+import { cleanAmount, DEFAULT_BACKDROP } from "../lib/blur";
 import { forgetLut, loadLut, pickLut, recentLuts } from "../lib/lutStore";
 import { CHROMA_SWATCHES, cleanChroma, DEFAULT_CHROMA } from "../lib/chroma";
 import { detectFromPixels, framePixels, mediaFrame, pickColor } from "../lib/chromaSource";
@@ -16,7 +17,7 @@ import type { AnimationType, ClipAnimation, ClipColor, ClipFit, ClipMotion, Moti
 import { ANIMATION_TYPES, DEFAULT_ANIMATION_DURATION, effectiveAnimations, makeAnimation, MAX_ANIMATION_DURATION, MIN_ANIMATION_DURATION } from "../lib/animations";
 import { DEFAULT_FIT, DEFAULT_INTENSITY, makeMotion, MOTION_PRESETS } from "../lib/effects";
 
-export type EffectsChange = { lut?: ClipLut | null; crop?: ClipCrop | null; chroma?: ClipChroma | null; loop?: ClipLoop | null; motion?: ClipMotion | null; fit?: ClipFit; animIn?: ClipAnimation | null; animOut?: ClipAnimation | null; placement?: ClipPlacement | null; transition?: ClipTransition | null; color?: ClipColor | null };
+export type EffectsChange = { blur?: number | null; backdrop?: number | null; lut?: ClipLut | null; crop?: ClipCrop | null; chroma?: ClipChroma | null; loop?: ClipLoop | null; motion?: ClipMotion | null; fit?: ClipFit; animIn?: ClipAnimation | null; animOut?: ClipAnimation | null; placement?: ClipPlacement | null; transition?: ClipTransition | null; color?: ClipColor | null };
 export type ApplyAllOptions = { choice: MotionPreset | "alternate"; intensity: number; smooth: boolean; fit: ClipFit | null };
 /** Qual parte do clipe o painel mostra (cada uma é uma mini-aba em Propriedades). */
 export type EffectsSection = "frame" | "color" | "animation" | "transition";
@@ -40,6 +41,7 @@ type Props = {
   visualClipCount: number;
   onApplyColorAll: (color: ClipColor | null) => void;
   onApplyLutAll: (lut: ClipLut | null) => void;
+  onApplyBackdropAll: (backdrop: number | null) => void;
   /** Mídia do clipe (para achar a cor do fundo do chroma key). */
   media: MediaItem | null;
   onNotice: (message: string) => void;
@@ -170,6 +172,7 @@ export default function EffectsPanel(props: Props) {
           <Crop size={12} /> {clip.crop ? "Editar corte…" : "Cortar…"}</button>
         {clip.crop && <button className="link-button" onClick={() => onChange(clip.id, { crop: null })}>Tirar</button>}
       </div>}
+      <BlurFields {...props} />
       <label className="caption-setting"><span>Movimento</span>
         <select value={preset} onChange={(event) => setMotion(event.target.value as MotionPreset)}>
           {MOTION_PRESETS.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
@@ -197,6 +200,31 @@ export default function EffectsPanel(props: Props) {
         Aplicar em todas as imagens</button>
     </div>}
   </div>;
+}
+
+/** Desfoque da mídia e fundo desfocado (preenche as sobras do quadro com a própria mídia). */
+function BlurFields({ clip, media, onChange, visualClipCount, onApplyBackdropAll }: Props) {
+  const blur = clip.blur ?? 0, backdrop = clip.backdrop ?? 0;
+  return <>
+    <label className="caption-setting"><span>Desfoque</span>
+      <input type="range" min={0} max={1} step={0.01} value={blur} aria-label="Desfoque"
+        onChange={(event) => onChange(clip.id, { blur: cleanAmount(Number(event.target.value)) || null })} />
+      <b>{percent(blur)}</b></label>
+    {media && <>
+      <label className="caption-setting check" title="Preenche as sobras do quadro com a própria mídia, ampliada e desfocada">
+        <input type="checkbox" checked={backdrop > 0}
+          // “Preencher” não deixa sobras: ligar o fundo passa para “Encaixar”.
+          onChange={(event) => onChange(clip.id, event.target.checked
+            ? { backdrop: DEFAULT_BACKDROP, ...(clip.fit === "cover" ? { fit: "contain" as const } : {}) } : { backdrop: null })} /> Fundo desfocado</label>
+      {backdrop > 0 && <label className="caption-setting"><span>Força do fundo</span>
+        <input type="range" min={0.05} max={1} step={0.01} value={backdrop} aria-label="Força do fundo desfocado"
+          onChange={(event) => onChange(clip.id, { backdrop: cleanAmount(Number(event.target.value)) })} />
+        <b>{percent(backdrop)}</b></label>}
+      {backdrop > 0 && visualClipCount > 1 && <button type="button" className="button secondary compact full-width" onClick={() => onApplyBackdropAll(backdrop)}
+        title="Liga o fundo desfocado (e “Encaixar”, onde estava “Preencher”) em todas as imagens e vídeos das trilhas destravadas. Ctrl+Z desfaz.">
+        Usar este fundo em todos os clipes</button>}
+    </>}
+  </>;
 }
 
 /** Posição, tamanho e rotação em números (o mesmo que arrastar as alças no preview). */

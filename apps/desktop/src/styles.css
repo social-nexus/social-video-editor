@@ -248,6 +248,8 @@
 .link-button:hover { text-decoration: underline; }
 /* Editando no preview: o que passa do quadro aparece esmaecido no palco em volta */
 .preview-stage { overflow: hidden; }
+.preview-backdrop-group { position: absolute; inset: 0; pointer-events: none; }
+.preview-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; }
 .preview-canvas.editing { overflow: visible; }
 .frame-mask { position: absolute; inset: 0; z-index: 1; pointer-events: none; border-radius: 4px; box-shadow: 0 0 0 200vmax rgba(15, 15, 19, .72); outline: 1px solid #ec489966; }
 /* Legenda arrastada no preview: centro do bloco em (--caption-x, --caption-y) */

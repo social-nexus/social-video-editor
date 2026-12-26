@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
+import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { MonitorPlay } from "lucide-react";
 import { Fragment } from "react";
 import type { ClipPlacement, MediaItem, TimelineClip, Track } from "../types";
@@ -17,7 +17,8 @@ import type { ClipText } from "../types";
 import { applyPixelEffects, type PixelEffects } from "../lib/pixelEffects";
 import { useLuts } from "../lib/lutStore";
 import { readableUrl } from "../lib/chromaSource";
-import { croppedAspect, cropViewBox } from "../lib/crop";
+import { croppedAspect, cropViewBox, FULL_CROP } from "../lib/crop";
+import { blurSigma } from "../lib/blur";
 import GifCanvas from "./GifCanvas";
 
 const isGifItem = (item: MediaItem) => /\.gif$/i.test(item.path ?? item.name);
@@ -137,6 +138,80 @@ function EffectCanvas({ source: given, url, chroma, lut, lutStrength, style }: {
   return <canvas ref={ref} className="preview-media" style={style} />;
 }
 
+/**
+ * Filtro de desfoque com a mesma conta da exportação: a mídia (retângulo `box`, em px do elemento) desfoca sem
+ * clarear nas bordas. O desfoque comum "vaza" para fora; aqui o que vazou é compensado (divide pela cobertura,
+ * somando a série 1 + q + q² + …, com q = 1 − cobertura) e a sobra é cortada. Transparência de PNG/texto fica suave.
+ */
+function BlurFilter({ id, sigma, box }: { id: string; sigma: number; box: { x: number; y: number; w: number; h: number } }) {
+  return <filter id={id} colorInterpolationFilters="sRGB" x="0" y="0" width="100%" height="100%">
+    <feFlood x={box.x} y={box.y} width={box.w} height={box.h} floodColor="#fff" result="box" />
+    <feGaussianBlur in="box" stdDeviation={sigma} result="cover" />
+    <feFlood floodColor="#fff" result="all" />
+    <feComposite in="all" in2="cover" operator="arithmetic" k1={0} k2={1} k3={-1} k4={0} result="q0" />
+    <feGaussianBlur in="SourceGraphic" stdDeviation={sigma} result="r0" />
+    {[0, 1, 2, 3].map((i) => <Fragment key={i}>
+      <feComposite in={`r${i}`} in2={`q${i}`} operator="arithmetic" k1={1} k2={1} k3={0} k4={0} result={`r${i + 1}`} />
+      <feComposite in={`q${i}`} in2={`q${i}`} operator="arithmetic" k1={1} k2={0} k3={0} k4={0} result={`q${i + 1}`} />
+    </Fragment>)}
+    <feComposite in="r4" in2="box" operator="in" />
+  </filter>;
+}
+
+/** Tamanho do canvas do fundo desfocado: quanto mais forte o desfoque, menor ele pode ser (o desvio fica em ~3 px). */
+function backdropSize(amount: number, frame: { width: number; height: number }) {
+  const k = Math.min(1, 3 / Math.max(0.01, blurSigma(amount, frame.width, frame.height)));
+  return { width: Math.max(2, Math.round(frame.width * k)), height: Math.max(2, Math.round(frame.height * k)) };
+}
+
+/**
+ * Fundo desfocado: copia o que a camada está mostrando (imagem, vídeo, GIF, já com chroma key e LUT)
+ * para um canvas pequeno atrás dela, preenchendo o quadro, e desfoca ali mesmo (leve enquanto o vídeo toca).
+ */
+function WithBackdrop({ clip, size, style, opacity, children }: { clip: TimelineClip; size: { width: number; height: number }; style: CSSProperties; opacity: number; children: ReactNode }) {
+  const groupRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const { width, height } = size;
+  const look = JSON.stringify([clip.id, clip.color, clip.backdrop, clip.crop]);
+  useEffect(() => {
+    let frame = 0;
+    let last = "";
+    let lastSource: Element | null = null;
+    const crop = clip.crop ?? FULL_CROP;
+    const filter = `${isNeutralColor(clip.color) ? "" : `url(#cc-${clip.id}) `}url(#bd-${clip.id})`;
+    const draw = () => {
+      frame = requestAnimationFrame(draw);
+      const canvas = canvasRef.current;
+      const source = groupRef.current?.querySelector<HTMLImageElement | HTMLVideoElement | HTMLCanvasElement>(".preview-layer .preview-media");
+      if (!canvas || !source) return;
+      const video = source instanceof HTMLVideoElement ? source : null, image = source instanceof HTMLImageElement ? source : null;
+      if ((video && video.readyState < 2) || (image && !image.complete)) return;
+      const w = (video ? video.videoWidth : image ? image.naturalWidth : source.width) * crop.w;
+      const h = (video ? video.videoHeight : image ? image.naturalHeight : source.height) * crop.h;
+      if (!w || !h) return;
+      // Canvas (GIF, chroma key, LUT) pode mudar a qualquer hora: copia sempre. Os outros, só quando mudam.
+      const key = video ? `${video.currentTime}:${w}x${h}` : image ? `${image.currentSrc}:${w}x${h}` : "";
+      if (key && key === last && source === lastSource) return;
+      last = key;
+      lastSource = source;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      // Preencher: o maior pedaço central da mídia (já cortada) com a proporção do quadro.
+      const scale = Math.max(width / w, height / h), sw = width / scale, sh = height / scale;
+      ctx.clearRect(0, 0, width, height);
+      ctx.filter = "none"; // força ler o filtro de novo (o conteúdo dele muda com os ajustes)
+      ctx.filter = filter;
+      ctx.drawImage(source, w * crop.x / crop.w + (w - sw) / 2, h * crop.y / crop.h + (h - sh) / 2, sw, sh, 0, 0, width, height);
+    };
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, [look, width, height]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <div ref={groupRef} className="preview-backdrop-group" style={opacity < 1 ? { opacity } : undefined}>
+    <canvas ref={canvasRef} className="preview-backdrop" width={width} height={height} style={style} />
+    {children}
+  </div>;
+}
+
 /** Texto desenhado num canvas do tamanho do quadro (mesmo desenho da exportação). */
 function TextCanvas({ text, frame, scale, chars, style }: { text: ClipText; frame: { width: number; height: number }; scale: number; chars: number; style: CSSProperties }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -185,6 +260,7 @@ type Drag = {
   startAngle: number;
 };
 
+const isStretched = (clip: TimelineClip) => clip.fit === "stretch" || clip.fit === "stretch-x" || clip.fit === "stretch-y";
 const HANDLE_RADIUS = 9;
 const ROTATE_OFFSET = 26;
 let gestureCount = 0;
@@ -309,10 +385,21 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
     const block = Math.round((fraction ?? 0) * frame.width);
     return block >= 2 ? block : 0;
   };
+  // Mesma ordem da exportação: cor, desfoque, pixelar.
   const filterOf = (clip: TimelineClip, pixel: number | undefined) => [
-    pixelPx(pixel) ? `url(#px-${clip.id})` : "",
     isNeutralColor(clip.color) ? "" : `url(#cc-${clip.id})`,
+    clip.blur && frame.width ? `url(#bl-${clip.id})` : "",
+    pixelPx(pixel) ? `url(#px-${clip.id})` : "",
   ].filter(Boolean).join(" ");
+  const fullBox = { x: 0, y: 0, w: frame.width, h: frame.height };
+  /** Onde a mídia fica dentro do elemento dela, em px (o desfoque não passa daí). */
+  const mediaBox = (layer: Layer) => {
+    if (layer.clip.text) return fullBox;
+    const size = sizeOf(layer);
+    const w = Math.min(1, size.w) * frame.width, h = Math.min(1, size.h) * frame.height;
+    // Esticado: o elemento já tem o tamanho da mídia.
+    return isStretched(layer.clip) ? { x: 0, y: 0, w, h } : { x: (frame.width - w) / 2, y: (frame.height - h) / 2, w, h };
+  };
 
   // Cortina e círculo: recorte em coordenadas do quadro (raio do círculo em px da meia-diagonal).
   const transitionMask = (look: ReturnType<typeof transitionLook>): CSSProperties => {
@@ -447,6 +534,14 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
           <feMorphology operator="dilate" radius={dot} />
         </filter>;
       })}
+      {frame.width > 0 && drawn.map((layer) => <Fragment key={`bl-${layer.clip.id}`}>
+        {layer.clip.blur && <BlurFilter id={`bl-${layer.clip.id}`} sigma={blurSigma(layer.clip.blur, frame.width, frame.height)} box={mediaBox(layer)} />}
+        {layer.clip.backdrop && !layer.clip.text && (() => {
+          // Em px do canvas pequeno do fundo.
+          const { width: w, height: h } = backdropSize(layer.clip.backdrop, frame);
+          return <BlurFilter id={`bd-${layer.clip.id}`} sigma={blurSigma(layer.clip.backdrop, w, h)} box={{ x: 0, y: 0, w, h }} />;
+        })()}
+      </Fragment>)}
       {drawn.filter(({ clip }) => !isNeutralColor(clip.color)).map(({ clip }) => {
         const c = contrastFactor(clip.color!);
         const func = { type: "linear", slope: c, intercept: 0.5 * (1 - c) } as const;
@@ -468,9 +563,10 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
       const transform = [motion ? motionTransform(motion) : undefined, animationTransform(anim), frameTransform(clipFrameAt(clip, playhead))].filter(Boolean).join(" ");
       const opacity = anim.opacity * (incoming ? (incoming.hideIncoming ? 0 : incoming.opacity) : 1);
       // Esticar: o elemento ganha o tamanho certo e a imagem preenche ele inteiro (deforma, como na exportação).
-      const stretched = clip.fit === "stretch" || clip.fit === "stretch-x" || clip.fit === "stretch-y";
+      const stretched = isStretched(clip);
+      const backdrop = !clip.text && Boolean(clip.backdrop);
       const box = stretched ? sizeOf({ clip, item, track }) : null;
-      const style: CSSProperties = { objectFit: stretched ? "fill" : clip.fit === "cover" ? "cover" : "contain", transform: transform || undefined, ...(opacity < 1 ? { opacity } : {}),
+      const style: CSSProperties = { objectFit: stretched ? "fill" : clip.fit === "cover" ? "cover" : "contain", transform: transform || undefined, ...(opacity < 1 && !backdrop ? { opacity } : {}),
         ...(box ? { position: "absolute", width: `${box.w * 100}%`, height: `${box.h * 100}%`, left: `${(1 - box.w) * 50}%`, top: `${(1 - box.h) * 50}%` } : {}),
         ...(cropViewBox(clip.crop) ? { objectViewBox: cropViewBox(clip.crop) } as CSSProperties : {}),
         ...(filterOf(clip, pixel) ? { filter: filterOf(clip, pixel) } : {}) };
@@ -482,7 +578,7 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
       const effects: PixelEffects = { chroma: clip.text ? undefined : clip.chroma, lut: lutOf(clip), lutStrength: clip.lut?.strength };
       const isGif = isGifItem(item);
       const keyedUrl = !isGif && (effects.chroma || effects.lut) ? readable.get(item.id) ?? null : null;
-      const layer = <div className="preview-layer" style={{ transform: placementTransform(layerPlacement) }}>
+      const content = <div className="preview-layer" style={{ transform: placementTransform(layerPlacement) }}>
         {clip.text
           ? (frame.width > 0 && <TextCanvas text={clip.text} frame={frame} scale={baked} chars={typedChars(clip.text, playhead - clip.start)} style={style} />)
           : item.kind === "image"
@@ -500,6 +596,10 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
               {keyedUrl && <EffectCanvas source={sources.get(clip.id) ?? null} {...effects} style={style} />}
             </>}
       </div>;
+      // O fundo ocupa o quadro e só acompanha a transição; a transparência vale para o conjunto (fundo + mídia).
+      const layer = backdrop ? <WithBackdrop clip={clip} size={backdropSize(clip.backdrop!, frame)} opacity={opacity} style={{
+        transform: motion ? motionTransform(motion) : undefined, filter: pixelPx(pixel) ? `url(#px-${clip.id})` : undefined,
+      }}>{content}</WithBackdrop> : content;
       // Cortina: recorta o clipe novo no quadro (fora da posição dele); Escurecer: véu preto por cima.
       return <Fragment key={clip.id}>
         {incoming?.clipPath || incoming?.circle ? <div className="preview-transition-clip" style={transitionMask(incoming)}>{layer}</div> : layer}

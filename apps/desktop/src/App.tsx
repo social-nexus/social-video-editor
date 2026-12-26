@@ -50,6 +50,7 @@ import { CROP_LABEL, CROP_QUERY, EVENT_CROP_APPLY, EVENT_CROP_OPEN, EVENT_CROP_R
 import { AUTOSAVE_DELAY_MS, newAutosaveId, readRecovery, withAutosaveMeta, type Recovery } from "./lib/autosave";
 import { validColor } from "./lib/color";
 import { validLut } from "./lib/lut";
+import { validAmount } from "./lib/blur";
 import { DEFAULT_DUCKING, validDucking } from "./lib/audio";
 import { makeTransition, mixTransitions, previousAdjacent, validTransition } from "./lib/transitions";
 import { endDrag, moveDrag, resolveDrop, type DragPayload, type DropSpot } from "./lib/dragMedia";
@@ -841,6 +842,8 @@ export default function App() {
       if (change.placement !== undefined) { if (change.placement) next.placement = change.placement; else delete next.placement; }
       if (change.transition !== undefined) { if (change.transition) next.transition = change.transition; else delete next.transition; }
       if (change.color !== undefined) { if (change.color) next.color = change.color; else delete next.color; }
+      if (change.blur !== undefined) { if (change.blur) next.blur = change.blur; else delete next.blur; }
+      if (change.backdrop !== undefined) { if (change.backdrop) next.backdrop = change.backdrop; else delete next.backdrop; }
       if (change.lut !== undefined) { if (change.lut) next.lut = change.lut; else delete next.lut; }
       if (change.loop !== undefined) { if (change.loop) next.loop = change.loop; else delete next.loop; }
       if (change.chroma !== undefined) { if (change.chroma) next.chroma = change.chroma; else delete next.chroma; }
@@ -857,6 +860,8 @@ export default function App() {
       : change.placement ? `place-field:${clipId}`
       : change.transition ? `transition:${clipId}:${change.transition.type}`
       : change.color ? `color:${clipId}`
+      : change.blur !== undefined ? `blur:${clipId}`
+      : change.backdrop && !change.fit && timelineRef.current.clips.find((clip) => clip.id === clipId)?.backdrop ? `backdrop:${clipId}`
       : change.lut ? `lut:${clipId}:${change.lut.path}`
       : change.loop ? `loop:${clipId}:${change.loop.type}`
       : change.chroma ? `chroma:${clipId}` : undefined);
@@ -1140,6 +1145,21 @@ export default function App() {
       return next;
     }));
     setNotice(changed ? `${lut ? "LUT aplicado" : "LUT tirado"} em ${changed} clipe(s). Ctrl+Z desfaz.` : "Nada para mudar.");
+  }
+
+  /** Fundo desfocado em todas as imagens e vídeos das trilhas destravadas. */
+  function applyBackdropToAll(backdrop: number | null) {
+    let changed = 0;
+    editClips((current) => current.map((clip) => {
+      const kind = mediaOf(clip.mediaId)?.kind;
+      if (isLocked(clip.trackId) || clip.text || (kind !== "image" && kind !== "video")) return clip;
+      const next = { ...clip };
+      if (backdrop) { next.backdrop = backdrop; if (next.fit === "cover") next.fit = "contain"; } else delete next.backdrop;
+      if (JSON.stringify(next) === JSON.stringify(clip)) return clip;
+      changed++;
+      return next;
+    }));
+    setNotice(changed ? `Fundo desfocado em ${changed} clipe(s). Ctrl+Z desfaz.` : "Nada para mudar.");
   }
 
   /** Sorteia entre os tipos escolhidos em todos os cortes (sem repetir em cortes seguidos). */
@@ -1745,6 +1765,8 @@ export default function App() {
           ...(text ? { text } : {}),
           ...(validLoop(clip.loop) ? { loop: validLoop(clip.loop)! } : {}),
           ...(!text && validChroma(clip.chroma) ? { chroma: validChroma(clip.chroma)! } : {}),
+          ...(validAmount(clip.blur) ? { blur: validAmount(clip.blur)! } : {}),
+          ...(!text && validAmount(clip.backdrop) ? { backdrop: validAmount(clip.backdrop)! } : {}),
           ...(!text && validLut(clip.lut) ? { lut: validLut(clip.lut)! } : {}),
           ...(!text && validCrop(clip.crop) ? { crop: validCrop(clip.crop)! } : {}),
           start: Math.max(0, start), duration, inPoint: Number.isFinite(inPoint) ? Math.max(0, inPoint) : 0,
@@ -1998,7 +2020,7 @@ export default function App() {
         cutCount={clips.filter((clip) => !isLocked(clip.trackId) && previousAdjacent(clip, clips)).length}
         onApplyTransitionAll={applyTransitionToAllCuts} onMixTransitions={mixTransitionsOnCuts}
         visualClipCount={clips.filter((clip) => !isLocked(clip.trackId) && mediaOf(clip.mediaId)?.kind !== "audio").length}
-        onApplyColorAll={applyColorToAll} onApplyLutAll={applyLutToAll} onNotice={setNotice} onOpenCrop={(clipId) => void openCropEditor(clipId)}
+        onApplyColorAll={applyColorToAll} onApplyLutAll={applyLutToAll} onApplyBackdropAll={applyBackdropToAll} onNotice={setNotice} onOpenCrop={(clipId) => void openCropEditor(clipId)}
         media={(() => { const item = mediaOf(visualClip.mediaId); return item && !item.missing && item.url && (item.kind === "image" || item.kind === "video") ? item : null; })()} />
         : <div className="properties-empty"><Clapperboard size={25} /><strong>Nenhum clipe selecionado</strong>
           <span>Clique num clipe de imagem ou vídeo na timeline (ou no preview) para ajustar {propsTab === "frame" ? "o enquadramento" : propsTab === "color" ? "a cor" : propsTab === "animation" ? "a animação" : "a transição"}.</span></div>)}

@@ -55,7 +55,7 @@ Cada etapa deverá produzir algo testável antes de avançar.
 - [x] Corte, esticar e velocidade.
 - [ ] Keyframes.
 - [x] LUT `.cube`.
-- [ ] Desfoque.
+- [x] Desfoque do clipe e fundo desfocado.
 - [ ] Modos de mesclagem.
 - [ ] Remoção de fundo com IA.
 
