@@ -1,4 +1,6 @@
-import type { MediaItem, TimelineClip, TimelineState, Track } from "../types";
+import { hasKeys, linearTimes, opacityAt, PLACEMENT_CHANNELS, placementAt, volumeKeysAt } from "./keyframes";
+import { clipFrameAt } from "./effects";
+import type { KeyChannel, MediaItem, TimelineClip, TimelineState, Track } from "../types";
 import { clipVolume, effectiveFades, trackAudible, trackVolume } from "./audio";
 import { effectiveAnimations } from "./animations";
 import { effectiveTransition } from "./transitions";
@@ -119,7 +121,7 @@ export function basicMotion(clip: TimelineClip, size: { width: number; height: n
     return { scale: fit * p.scale * m.scale * 100, horiz: x / size.width, vert: y / size.height };
   };
   const still = { scale: 1, x: 0, y: 0 };
-  return { rotation: p.rotation, from: pose(clip.motion?.from ?? still), to: clip.motion ? pose(clip.motion.to) : null };
+  return { rotation: p.rotation, pose, from: pose(clip.motion?.from ?? still), to: clip.motion ? pose(clip.motion.to) : null };
 }
 
 export function buildFcpXml(input: InterchangeInput): InterchangeResult {
@@ -168,6 +170,29 @@ export function buildFcpXml(input: InterchangeInput): InterchangeResult {
     outgoing.set(from.id, frames);
   }
 
+  /** Instantes dos keyframes de um clipe, em quadros a partir do começo dele. `every` = também um ponto a cada tantos segundos. */
+  const atFrames = (clip: TimelineClip, channels: KeyChannel[], every = Infinity) => {
+    const times = linearTimes(clip, channels, 1 / fps);
+    if (Number.isFinite(every)) for (let at = every; at < clip.duration; at += every) times.push(at);
+    const frames = new Map(times.sort((a, b) => a - b).map((time) => [F(time), time]));
+    return [...frames].map(([frame]) => ({ frame, time: Math.min(clip.duration, frame / fps) }));
+  };
+  /** Fade × keyframes (opacidade ou volume). Sem keyframes, só o fade. */
+  const blendRamp = (clip: TimelineClip, channel: "opacity" | "volume", fades: Fades | null, length: number): Fades | null => {
+    const fixed = channel === "opacity" ? clip.opacity ?? 1 : 1;
+    if (!hasKeys(clip, [channel])) return fades?.map((key) => ({ ...key, value: key.value * fixed })) ?? null;
+    const frames = [...new Set([...atFrames(clip, [channel], fades ? 0.1 : Infinity).map((entry) => entry.frame), ...(fades ?? []).map((key) => key.frame)])].filter((frame) => frame <= length).sort((a, b) => a - b);
+    const fadeAt = (frame: number) => {
+      if (!fades?.length) return 1;
+      const next = fades.findIndex((key) => key.frame > frame);
+      if (next === 0) return fades[0].value;
+      if (next < 0) return fades[fades.length - 1].value;
+      const a = fades[next - 1], b = fades[next];
+      return a.value + (b.value - a.value) * (frame - a.frame) / (b.frame - a.frame);
+    };
+    return frames.map((frame) => ({ frame, value: fadeAt(frame) * (channel === "opacity" ? opacityAt(clip, frame / fps) : volumeKeysAt(clip, frame / fps)) }));
+  };
+
   /** Tempos de um clipe, em quadros da sequência (com velocidade, "in" e "out" já contam na velocidade nova). */
   const times = (clip: TimelineClip, item: MediaItem) => {
     const start = F(clip.start), end = Math.max(start + 1, F(clipEnd(clip)));
@@ -215,12 +240,21 @@ export function buildFcpXml(input: InterchangeInput): InterchangeResult {
       const before = incoming.get(clip.id), after = outgoing.get(clip.id);
       const filters: string[] = [speedFilter(t.speed, "video")];
       if (d?.width && d.height) {
-        const m = basicMotion(clip, { width: d.width, height: d.height }, { width, height });
+        const source = { width: d.width, height: d.height };
+        const m = basicMotion({ ...clip, placement: placementAt(clip, 0) }, source, { width, height });
         const center = (pose: typeof m.from) => `<horiz>${n(pose.horiz)}</horiz><vert>${n(pose.vert)}</vert>`;
-        const keys = m.to ? [{ when: t.sourceIn, pose: m.from }, { when: t.sourceIn + t.length, pose: m.to }] : [];
+        // Keyframes: as curvas vão em retas, com um ponto em cada mudança de direção (e por quadro, junto com a câmera).
+        const moving = hasKeys(clip, PLACEMENT_CHANNELS);
+        const turns: { when: number; value: string }[] = [];
+        const moves = !moving ? [] : atFrames(clip, PLACEMENT_CHANNELS, clip.motion ? 0.1 : Infinity).map(({ frame, time }) => {
+          const placement = placementAt(clip, time), when = t.sourceIn + frame;
+          turns.push({ when, value: n(placement.rotation, 2) });
+          return { when, pose: basicMotion({ ...clip, placement }, source, { width, height }).pose(clipFrameAt(clip, clip.start + time)) };
+        });
+        const keys = moving ? moves : m.to ? [{ when: t.sourceIn, pose: m.from }, { when: t.sourceIn + t.length, pose: m.to }] : [];
         filters.push(effect("Basic Motion", "basic", "motion", "motion", "video",
           parameter("scale", "Scale", 0, 1000, n(m.from.scale, 3), keys.map((key) => ({ when: key.when, value: n(key.pose.scale, 3) })))
-          + parameter("rotation", "Rotation", -8640, 8640, n(m.rotation, 2))
+          + parameter("rotation", "Rotation", -8640, 8640, n(m.rotation, 2), turns)
           + parameter("center", "Center", 0, 0, center(m.from), keys.map((key) => ({ when: key.when, value: center(key.pose) })))));
       } else noSize++;
       if (!isFullCrop(clip.crop)) {
@@ -230,8 +264,9 @@ export function buildFcpXml(input: InterchangeInput): InterchangeResult {
       }
       const { inDur, outDur } = effectiveAnimations(clip);
       const fades = ramp(clip.animIn ? F(inDur) : 0, clip.animOut ? F(outDur) : 0, t.length);
-      if (fades) filters.push(effect("Opacity", "opacity", "motion", "motion", "video",
-        parameter("opacity", "Opacity", 0, 100, "100", fades.map((key) => ({ when: t.sourceIn + key.frame, value: n(key.value * 100) })))));
+      const opacity = blendRamp(clip, "opacity", fades, t.length);
+      if (opacity || clip.opacity !== undefined) filters.push(effect("Opacity", "opacity", "motion", "motion", "video",
+        parameter("opacity", "Opacity", 0, 100, n((clip.opacity ?? 1) * 100), opacity?.map((key) => ({ when: t.sourceIn + key.frame, value: n(key.value * 100) })))));
       if ((clip.animIn && clip.animIn.type !== "fade") || (clip.animOut && clip.animOut.type !== "fade") || clip.loop || clip.chroma || clip.matte || clip.lut || clip.blur || clip.backdrop
         || clip.blend || !isNeutralColor(clip.color) || clip.fit?.startsWith("stretch")) simplified++;
       const transition = before ? `<transitionitem>${sequenceRate}<start>${t.start}</start><end>${t.start + before}</end><alignment>start</alignment><effect><name>Cross Dissolve</name><effectid>Cross Dissolve</effectid><effectcategory>Dissolve</effectcategory><effecttype>transition</effecttype><mediatype>video</mediatype><wipecode>0</wipecode><wipeaccuracy>100</wipeaccuracy><startratio>0</startratio><endratio>1</endratio><reverse>FALSE</reverse></effect></transitionitem>` : "";
@@ -247,7 +282,7 @@ export function buildFcpXml(input: InterchangeInput): InterchangeResult {
       const item = usable.get(clip.id)!, t = times(clip, item);
       const gain = clipVolume(clip) * trackVolume(track);
       const fade = effectiveFades(clip);
-      const keys = ramp(F(fade.fadeIn), F(fade.fadeOut), t.length);
+      const keys = blendRamp(clip, "volume", ramp(F(fade.fadeIn), F(fade.fadeOut), t.length), t.length);
       const levels = gain !== 1 || keys ? effect("Audio Levels", "audiolevels", "audiolevels", "audiolevels", "audio",
         parameter("level", "Level", 0, 3.98109, n(gain), keys?.map((key) => ({ when: t.sourceIn + key.frame, value: n(gain * key.value) })))) : "";
       const mono = (detailsOf(item)?.channels ?? 2) < 2;

@@ -1,6 +1,7 @@
 import type { ClipGeometry, MediaItem, TimelineClip } from "../types";
 import { MIN_CLIP_DURATION, roundTime } from "./time";
 import { sliceMotion } from "./effects";
+import { shiftKeys, stretchKeys } from "./keyframes";
 
 /** Velocidade do clipe (1 quando não definida). */
 export const clipSpeed = (clip: { speed?: number }) => clip.speed && clip.speed > 0 ? clip.speed : 1;
@@ -108,7 +109,7 @@ export function splitClip(clip: TimelineClip, at: number, newId: string, hasSour
   const ratio = firstDuration / clip.duration;
   const first: TimelineClip = { ...withoutFadeOut, duration: firstDuration, ...(clip.motion ? { motion: sliceMotion(clip.motion, 0, ratio) } : {}) };
   const second: TimelineClip = {
-    ...withoutFadeIn, id: newId, ...(clip.motion ? { motion: sliceMotion(clip.motion, ratio, 1) } : {}), start: cut, duration: roundTime(clipEnd(clip) - cut),
+    ...shiftKeys(withoutFadeIn, -firstDuration), id: newId, ...(clip.motion ? { motion: sliceMotion(clip.motion, ratio, 1) } : {}), start: cut, duration: roundTime(clipEnd(clip) - cut),
     inPoint: hasSource ? roundTime(clip.inPoint + firstDuration * clipSpeed(clip)) : 0,
   };
   return [first, second];
@@ -188,7 +189,7 @@ export function changeClipSpeed(clipId: string, clips: TimelineClip[], speed: nu
     const room = later.length ? Math.min(...later.map((other) => other.start)) - clip.start : Infinity;
     if (duration > room + 1e-6) { duration = room; limited = true; }
   }
-  const updated: TimelineClip = { ...clip, duration: roundTime(Math.max(MIN_CLIP_DURATION, duration)) };
+  const updated: TimelineClip = { ...stretchKeys(clip, clipSpeed(clip) / speed), duration: roundTime(Math.max(MIN_CLIP_DURATION, duration)) };
   if (speed === 1) delete updated.speed; else updated.speed = speed;
   return { clips: next.map((entry) => entry.id === clipId ? updated : entry), limited };
 }

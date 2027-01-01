@@ -78,7 +78,7 @@
 .track-label.audio .track-volume { accent-color: #3fbfa8; }
 .track-label .track-volume:disabled { opacity: .4; cursor: not-allowed; }
 .clip-audio-controls { border-top: 0; }
-.clip-audio-controls .clip-volume-range { width: 110px; padding: 0; border: 0; background: none; accent-color: var(--pink); }
+.clip-audio-controls .clip-volume-range { width: 84px; padding: 0; border: 0; background: none; accent-color: var(--pink); }
 .clip-audio-controls b.mono { min-width: 32px; color: #d4d4d8; font-weight: 600; }
 .clip-audio-controls > span { display: flex; align-items: center; gap: 4px; color: #8fd8c8; }
 
@@ -594,3 +594,27 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .speech-row input:focus { border-color: var(--pink); outline: none; }
 .speech-row.unsure input { border-color: #a16207; background: #211d12; }
 .speech-row.playing > .mono { color: var(--orange); }
+/* Keyframes */
+.key-button { display: inline-flex; align-items: center; flex: none; color: #71717a; }
+.key-button button { display: grid; place-items: center; width: 15px; height: 20px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+.key-button button:hover:not(:disabled) { color: #f4f4f5; }
+.key-button button:disabled { opacity: .3; cursor: default; }
+.key-button.on, .key-button .key-diamond.here { color: #fbbf24; }
+.placement-head .key-button { margin-left: auto; }
+.placement-head .link-button + .key-button { margin-left: 8px; }
+.placement-head:has(+ .placement-head), .placement-head + .placement-head { grid-column: auto; }
+.placement-field.keyed { border-color: #fbbf2466; }
+.opacity-setting { display: grid; gap: 4px; margin: 4px 0 8px; }
+.opacity-setting b { margin-left: 8px; color: #d4d4d8; }
+.opacity-setting input { width: 100%; margin: 0; accent-color: var(--pink); }
+.curve-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 4px 0 8px; padding: 8px; border: 1px solid #2a2a33; border-radius: 8px; background: #15151b; }
+.curve-fields .link-button { justify-self: start; }
+.curve-graph { display: block; width: 100%; max-width: 260px; margin: 0 auto; touch-action: none; }
+.curve-graph rect { fill: #1b1b23; stroke: #2f2f3a; }
+.curve-graph line { stroke: #71717a; stroke-width: 1; stroke-dasharray: 3 2; }
+.curve-graph path { fill: none; stroke: #ec4899; stroke-width: 2; }
+.curve-handle { fill: #fbbf24; cursor: grab; }
+.curve-handle:active { cursor: grabbing; }
+.timeline-clip .key-mark { position: absolute; bottom: 3px; width: 8px; height: 8px; margin-left: -4px; transform: rotate(45deg); background: #fbbf24; border: 1px solid #1a1a21; border-radius: 1px; z-index: 2; cursor: pointer; }
+.timeline-clip .key-mark::after { content: ""; position: absolute; inset: -4px; }
+.timeline-clip .key-mark.here, .timeline-clip .key-mark:hover { background: #fff; }

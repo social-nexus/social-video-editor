@@ -1,7 +1,8 @@
 import type { CaptionStyle, MediaItem, TimelineClip, TimelineState } from "../types";
 import { clipEnd, clipSpeed } from "./timeline";
 import { activeDucking, clipVolume, duckGainExpr, effectiveFades, trackAudible, trackVolume, voiceRanges } from "./audio";
-import { clipTransformExpr, fadeBlend, motionFilters } from "./renderMotion";
+import { clipTransformExpr, fadeBlend, keyedPlacementFilters, motionFilters, opacityFilters } from "./renderMotion";
+import { hasKeys, keysExpr, keysOf, PLACEMENT_CHANNELS, scaleSizes } from "./keyframes";
 import { effectiveAnimations } from "./animations";
 import { effectiveTransition, extensionAfter, outgoingTransition, pixelateFilters, pixelBlockExprs, transitionBlendExprs } from "./transitions";
 import { buildAssCaptions, type CaptionFontInfo } from "./assCaptions";
@@ -177,8 +178,8 @@ export function buildRenderPlan(
       ? { id: `text:${source.id}`, file: null, path: textRender!.path, url: "", name: "Texto", kind: "image", size: 0 }
       : mediaById.get(source.mediaId);
     // Aumento já desenhado nas letras: a posição só aplica o que falta.
-    const clip = textRender && textRender.scale !== 1 && source.placement
-      ? { ...source, placement: { ...source.placement, scale: source.placement.scale / textRender.scale } } : source;
+    const clip = textRender && textRender.scale !== 1
+      ? { ...scaleSizes(source, 1 / textRender.scale), ...(source.placement ? { placement: { ...source.placement, scale: source.placement.scale / textRender.scale } } : {}) } : source;
     if (!item || !track) return;
     if (item.missing || !item.path) { missing++; return; }
     const probe = source.text ? { hasVideo: true, hasAudio: false } : probes.get(item.path) ?? { hasVideo: item.kind !== "audio", hasAudio: item.kind !== "image" };
@@ -270,7 +271,9 @@ export function buildRenderPlan(
       }
       prepared += `${fitFilter(clip, width, height)}${pixelate},setsar=1`;
       // Posição/tamanho/rotação (edição no preview): por último, por fora do movimento.
-      const placed = isIdentity(clip.placement) ? { filters: [], x: "0", y: "0" } : placementFilters(clip.placement!, width, height);
+      // Com keyframes, a camada já sai num quadro inteiro, com tudo no lugar.
+      const animated = hasKeys(clip, PLACEMENT_CHANNELS);
+      const placed = animated || isIdentity(clip.placement) ? { filters: [], x: "0", y: "0" } : placementFilters(clip.placement!, width, height);
       if (!placed && !backdrop) return; // ficou toda fora do quadro
       const place = placed?.filters.length ? `,${placed.filters.join(",")}` : "";
       const transition = effectiveTransition(clip, state.clips);
@@ -281,8 +284,17 @@ export function buildRenderPlan(
       // Com fundo desfocado, a mídia pronta (pl) ainda vai por cima dele antes de entrar na montagem.
       // Mesclagem com posição: a camada também vira um quadro inteiro (transparente em volta) antes de misturar.
       const framed = !backdrop && Boolean(clip.blend && placed && (placed.x !== "0" || placed.y !== "0"));
-      const finish = backdrop || framed ? `[pl${overlays}]` : `,setpts=PTS+${num(clip.start)}/TB[${label}]`;
+      // Opacidade: por último, na camada pronta (com o fundo desfocado, no conjunto).
+      const faded = clip.opacity !== undefined || hasKeys(clip, ["opacity"]);
+      const ready = faded ? `[op${overlays}]` : `,setpts=PTS+${num(clip.start)}/TB[${label}]`;
+      const finish = backdrop || framed ? `[pl${overlays}]` : ready;
       if (!placed) chains.push(`${prepared},nullsink`);
+      else if (animated) {
+        const id = `k${overlays}`, size = { width, height, fps, length: visible };
+        chains.push(`${prepared}[f${overlays}]`);
+        if (transform) chains.push(...motionFilters(transform, `f${overlays}`, `m${overlays}`, String(overlays), { ...size, factor }), `[m${overlays}]format=yuva420p[n${overlays}]`);
+        chains.push(...keyedPlacementFilters(clip, `${transform ? "n" : "f"}${overlays}`, id, id, size), `[${id}]format=yuva420p${finish}`);
+      }
       else if (!transform) chains.push(`${prepared}${place}${finish}`);
       else {
         chains.push(`${prepared}[f${overlays}]`);
@@ -296,12 +308,16 @@ export function buildRenderPlan(
         chains.push(`[cb${overlays}]${backdropFilters(backdrop, width, height).join(",")}${pixelate},setsar=1[${slide ? `f${id}` : `bk${overlays}`}]`);
         if (slide) chains.push(...motionFilters(slide, `f${id}`, `bk${overlays}`, id, { width, height, fps, length: visible, factor }));
         chains.push(placed
-          ? `[bk${overlays}][pl${overlays}]overlay=x='${placed.x}':y='${placed.y}':eof_action=pass,setpts=PTS+${num(clip.start)}/TB[${label}]`
-          : `[bk${overlays}]setpts=PTS+${num(clip.start)}/TB[${label}]`);
+          ? `[bk${overlays}][pl${overlays}]overlay=x='${placed.x}':y='${placed.y}':eof_action=pass${ready}`
+          : `[bk${overlays}]null${ready}`);
       }
       if (framed) {
         chains.push(`color=c=black@0:s=${width}x${height}:r=${fps}:d=${num(visible)},format=yuva420p[bk${overlays}]`);
-        chains.push(`[bk${overlays}][pl${overlays}]overlay=x='${placed!.x}':y='${placed!.y}':eof_action=pass,setpts=PTS+${num(clip.start)}/TB[${label}]`);
+        chains.push(`[bk${overlays}][pl${overlays}]overlay=x='${placed!.x}':y='${placed!.y}':eof_action=pass${ready}`);
+      }
+      if (faded) {
+        chains.push(...opacityFilters(clip, `op${overlays}`, `oq${overlays}`, `q${overlays}`, { width, height, fps, length: visible }));
+        chains.push(`[oq${overlays}]setpts=PTS+${num(clip.start)}/TB[${label}]`);
       }
       if (clip.blend) {
         chains.push(...blendFilters(clip.blend, current, label, String(overlays), num(clip.start), num(clip.start + visible)));
@@ -352,6 +368,8 @@ export function buildRenderPlan(
       const filters = [...(pieces ? [] : [`atrim=duration=${num(length * speed)}`, "asetpts=PTS-STARTPTS"]), ...tempoChain(speed),
         "aresample=48000", "aformat=channel_layouts=stereo"];
       if (Math.abs(gain - 1) > 1e-6) filters.push(`volume=${num(gain)}`);
+      const levels = keysOf(clip, "volume");
+      if (levels.length) filters.push("asetnsamples=n=256", `volume=eval=frame:volume='${keysExpr("volume", levels)}'`);
       if (fades.fadeIn > 0) filters.push(`afade=t=in:st=0:d=${num(fades.fadeIn)}`);
       if (fades.fadeOut > 0) filters.push(`afade=t=out:st=${num(length - fades.fadeOut)}:d=${num(fades.fadeOut)}`);
       filters.push(`atrim=duration=${num(length)}`);

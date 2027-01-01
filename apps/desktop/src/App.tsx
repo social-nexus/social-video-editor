@@ -45,7 +45,9 @@ import SettingsDialog from "./components/SettingsDialog";
 import Splitter from "./components/Splitter";
 import { clampSide, clampTimeline, DEFAULT_DOCKS, loadDocks, loadLayout, moveDock, sameDocks, saveDocks, saveLayout, type Docks, type PanelId, type PanelLayout } from "./lib/layout";
 import UnsavedDialog from "./components/UnsavedDialog";
-import { isIdentity, validPlacement , isValidFit } from "./lib/placement";
+import { validPlacement, isValidFit } from "./lib/placement";
+import { placeClipAt, shiftKeys, validKeys, validOpacity } from "./lib/keyframes";
+import { CurveFields } from "./components/KeyframeFields";
 import { DEFAULT_TEXT_DURATION, makeText, templateClip, TEXT_MEDIA_ID, validText, type TextTemplate } from "./lib/text";
 import TextPanel from "./components/TextPanel";
 import RecordPanel, { type RecordOptions } from "./components/RecordPanel";
@@ -230,12 +232,13 @@ export default function App() {
     });
   }
   /** Fim de um aparo em cascata: o clipe muda e os seguintes da trilha andam junto (um só passo de desfazer). */
-  function rippleTrimClip(clipId: string, geometry: ClipGeometry, shift: number) {
+  function rippleTrimClip(clipId: string, geometry: ClipGeometry, shift: number, fromStart: boolean) {
     editClips((current) => {
       const target = current.find((clip) => clip.id === clipId);
       if (!target || isLocked(target.trackId)) return current;
       const followers = new Set(rippleFollowers(target, current).map((clip) => clip.id));
-      const updated = current.map((clip) => clip.id === clipId ? { ...clip, ...geometry } : clip);
+      // Aparado pelo começo: os keyframes ficam no mesmo ponto da mídia.
+      const updated = current.map((clip) => clip.id === clipId ? { ...(fromStart ? shiftKeys(clip, geometry.duration - clip.duration) : clip), ...geometry } : clip);
       return shiftClips(updated, followers, shift);
     });
   }
@@ -747,7 +750,9 @@ export default function App() {
     editClips((current) => {
       const target = current.find((clip) => clip.id === clipId);
       if (!target || isLocked(target.trackId)) return current;
-      const merged = { ...target, ...change };
+      // Aparado pelo começo (o fim fica onde está): os keyframes ficam no mesmo ponto da mídia.
+      const cut = change.start !== undefined && change.duration !== undefined && Math.abs(change.start + change.duration - target.start - target.duration) < 1e-3 ? target.start - change.start : 0;
+      const merged = { ...shiftKeys(target, cut), ...change };
       if (merged.start === target.start && merged.duration === target.duration && merged.inPoint === target.inPoint) return current;
       return current.map((clip) => clip.id === clipId ? merged : clip);
     });
@@ -799,11 +804,13 @@ export default function App() {
       const sound: TimelineClip = { id: audioId, mediaId: clip.mediaId, trackId, start: clip.start, duration: clip.duration, inPoint: clip.inPoint,
         ...(clip.group ? { group: clip.group } : {}),
         ...(clip.speed ? { speed: clip.speed } : {}), ...(clip.volume !== undefined ? { volume: clip.volume } : {}), ...(clip.voice ? { voice: clip.voice } : {}),
-        ...(clip.fadeIn ? { fadeIn: clip.fadeIn } : {}), ...(clip.fadeOut ? { fadeOut: clip.fadeOut } : {}) };
+        ...(clip.fadeIn ? { fadeIn: clip.fadeIn } : {}), ...(clip.fadeOut ? { fadeOut: clip.fadeOut } : {}),
+        ...(clip.keys?.volume ? { keys: { volume: clip.keys.volume } } : {}) };
       const muted = state.clips.map((entry) => {
         if (entry.id !== clipId) return entry;
-        const { fadeIn: _in, fadeOut: _out, voice: _voice, ...rest } = entry;
-        return { ...rest, volume: 0 };
+        const { fadeIn: _in, fadeOut: _out, voice: _voice, keys, ...rest } = entry;
+        const { volume: _volume, ...others } = keys ?? {};
+        return { ...rest, ...(Object.keys(others).length ? { keys: others } : {}), volume: 0 };
       });
       return { ...state, tracks, clips: [...muted, sound] };
     });
@@ -875,7 +882,6 @@ export default function App() {
       const next: TimelineClip = { ...target };
       if (change.fit !== undefined) { if (change.fit === "contain") delete next.fit; else next.fit = change.fit; }
       if (change.motion !== undefined) { if (change.motion) next.motion = change.motion; else delete next.motion; }
-      if (change.placement !== undefined) { if (change.placement) next.placement = change.placement; else delete next.placement; }
       if (change.transition !== undefined) { if (change.transition) next.transition = change.transition; else delete next.transition; }
       if (change.color !== undefined) { if (change.color) next.color = change.color; else delete next.color; }
       if (change.blend !== undefined) { if (change.blend) next.blend = change.blend; else delete next.blend; }
@@ -895,7 +901,6 @@ export default function App() {
     }, change.motion ? `motion:${clipId}:${change.motion.preset}`
       : change.animIn ? `anim-in:${clipId}:${change.animIn.type}`
       : change.animOut ? `anim-out:${clipId}:${change.animOut.type}`
-      : change.placement ? `place-field:${clipId}`
       : change.transition ? `transition:${clipId}:${change.transition.type}`
       : change.color ? `color:${clipId}`
       : change.blur !== undefined ? `blur:${clipId}`
@@ -1273,15 +1278,21 @@ export default function App() {
     if (clipId) { setSelectedCaptionId(null); setPlaying(false); }
   }
 
-  /** Arraste no preview: um arraste inteiro vira um só passo de desfazer. */
-  function updatePlacement(clipId: string, placement: ClipPlacement, gesture: string) {
-    editClips((current) => current.map((clip) => {
-      if (clip.id !== clipId || isLocked(clip.trackId)) return clip;
-      const next = { ...clip };
-      if (isIdentity(placement)) delete next.placement; else next.placement = placement;
-      return next;
-    }), gesture);
+  /** Muda o clipe no instante do playhead (onde entram os keyframes). Com keyframes, pausa: o valor é daquele instante. */
+  function editClipAtPlayhead(clipId: string, edit: (clip: TimelineClip, t: number) => TimelineClip, gesture?: string) {
+    const now = roundTime(playheadRef.current);
+    editClips((current) => {
+      const target = current.find((clip) => clip.id === clipId);
+      if (!target || isLocked(target.trackId)) return current;
+      const next = edit(target, roundTime(Math.min(target.duration, Math.max(0, now - target.start))));
+      if (playing && (target.keys || next.keys)) { setPlaying(false); setPlayhead(now); }
+      return JSON.stringify(next) === JSON.stringify(target) ? current : current.map((clip) => clip.id === clipId ? next : clip);
+    }, gesture);
   }
+
+  /** Arraste no preview: um arraste inteiro vira um só passo de desfazer. */
+  const updatePlacement = (clipId: string, placement: ClipPlacement, gesture: string) =>
+    editClipAtPlayhead(clipId, (clip, t) => placeClipAt(clip, placement, t), gesture);
 
   /** Copia a entrada e a saída de um clipe para todas as imagens destravadas. */
   function copyAnimationsToImages(sourceId: string) {
@@ -1969,6 +1980,8 @@ export default function App() {
           ...(validAnimation(clip.animIn) ? { animIn: validAnimation(clip.animIn)! } : {}),
           ...(validAnimation(clip.animOut) ? { animOut: validAnimation(clip.animOut)! } : {}),
           ...(validPlacement(clip.placement) ? { placement: validPlacement(clip.placement)! } : {}),
+          ...(validOpacity(clip.opacity) !== null ? { opacity: validOpacity(clip.opacity)! } : {}),
+          ...(validKeys(clip.keys) ? { keys: validKeys(clip.keys)! } : {}),
           ...(validTransition(clip.transition) ? { transition: validTransition(clip.transition)! } : {}),
           ...(validColor(clip.color) ? { color: validColor(clip.color)! } : {}) }];
       });
@@ -2207,7 +2220,7 @@ export default function App() {
       </>}
       {clipTab && (visualClip ? <EffectsPanel section={propsTab as EffectsSection} clip={visualClip} locked={isLocked(visualClip.trackId)}
         imageClipCount={clips.filter((clip) => mediaOf(clip.mediaId)?.kind === "image").length}
-        onChange={updateClipEffects} onApplyAll={applyMotionToAllImages} onCopyAnimations={copyAnimationsToImages}
+        onChange={updateClipEffects} playhead={playhead} onEditClip={editClipAtPlayhead} onSeek={movePlayhead} onApplyAll={applyMotionToAllImages} onCopyAnimations={copyAnimationsToImages}
         hasPrevious={Boolean(previousAdjacent(visualClip, clips))}
         cutCount={clips.filter((clip) => !isLocked(clip.trackId) && previousAdjacent(clip, clips)).length}
         onApplyTransitionAll={applyTransitionToAllCuts} onMixTransitions={mixTransitionsOnCuts}
@@ -2218,6 +2231,12 @@ export default function App() {
           <span>{selectedIds.length > 1 ? "Os ajustes valem para um clipe por vez. " : ""}Clique num clipe de imagem ou vídeo na timeline (ou no preview) para ajustar {propsTab === "frame" ? "o enquadramento" : propsTab === "color" ? "a cor" : propsTab === "animation" ? "a animação" : "a transição"}.</span></div>)}
       {propsTab === "text" && <TextPanel clip={selectedClip?.text ? selectedClip : null} locked={selectedClip ? isLocked(selectedClip.trackId) : false}
         onAdd={addText} onChange={updateClipText} onApplyTemplate={applyTextTemplate} onOpenAnimation={() => setPropsTab("animation")} />}
+      {propsTab === "audio" && selectedClip?.keys?.volume && <div className="tools-card effects-card">
+        <div className="tools-title">Volume do clipe</div>
+        <fieldset disabled={isLocked(selectedClip.trackId)} className="effects-fields">
+          <CurveFields clip={selectedClip} playhead={playhead} onEditClip={editClipAtPlayhead} onSeek={movePlayhead} channels={["volume"]} />
+        </fieldset>
+      </div>}
       {propsTab === "audio" && <MixerPanel tracks={tracks} onSetVolume={setTrackVolume} onToggle={toggleTrack} onSetDucking={setTrackDucking} />}
       {propsTab === "captions" && <CaptionsPanel captions={captions} style={captionStyle} onTranscribe={() => { setPlaying(false); setSpeechOpen(true); }} onImport={importCaptions} onExport={exportCaptions} onShift={shiftAllCaptions}
         onClear={clearCaptions} onStyleChange={(change) => setCaptionStyle((style) => ({ ...style, ...change }))} />}
@@ -2380,6 +2399,8 @@ export default function App() {
             onSelectClip={selectTimelineClip}
             onUpdateClip={updateClip}
             onUpdateClipAudio={updateClipAudio}
+            onEditClip={editClipAtPlayhead}
+            onOpenVolumeCurve={() => setPropsTab("audio")}
             onSetTrackVolume={setTrackVolume}
             onMoveClip={moveClip}
             onDropMedia={dropMedia}

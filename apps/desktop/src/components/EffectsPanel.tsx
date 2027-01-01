@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { cleanPlacement, isIdentity, placementOf } from "../lib/placement";
+import { isIdentity } from "../lib/placement";
+import { channelAt, clearKeys, hasKeys, keysOf, PLACEMENT_CHANNELS, setChannel } from "../lib/keyframes";
+import { CurveFields, KeyButton, timeInClip, type EditClip } from "./KeyframeFields";
 import { appSettings } from "../lib/settings";
 import { makeTransition, MAX_TRANSITION_DURATION, MIN_TRANSITION_DURATION, TRANSITION_TYPES } from "../lib/transitions";
 import { Clapperboard, Crop, Move, Palette, Shuffle, Sparkles } from "lucide-react";
@@ -16,11 +18,11 @@ import { cleanMatte, DEFAULT_MATTE } from "../lib/matteCore";
 import { analyzeMatte, cancelMatte, matteBlocked, matteOf, useMattes } from "../lib/matteStore";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { LOOP_TYPES, makeLoop } from "../lib/loops";
-import type { AnimationType, ClipAnimation, ClipColor, ClipFit, ClipMotion, MotionPreset, TimelineClip, ClipPlacement, ClipTransition, TransitionType } from "../types";
+import type { AnimationType, ClipAnimation, ClipColor, ClipFit, ClipMotion, MotionPreset, TimelineClip, KeyChannel, ClipTransition, TransitionType } from "../types";
 import { ANIMATION_TYPES, DEFAULT_ANIMATION_DURATION, effectiveAnimations, makeAnimation, MAX_ANIMATION_DURATION, MIN_ANIMATION_DURATION } from "../lib/animations";
 import { DEFAULT_FIT, DEFAULT_INTENSITY, makeMotion, MOTION_PRESETS } from "../lib/effects";
 
-export type EffectsChange = { blend?: BlendMode | null; blur?: number | null; backdrop?: number | null; lut?: ClipLut | null; crop?: ClipCrop | null; matte?: ClipMatte | null; chroma?: ClipChroma | null; loop?: ClipLoop | null; motion?: ClipMotion | null; fit?: ClipFit; animIn?: ClipAnimation | null; animOut?: ClipAnimation | null; placement?: ClipPlacement | null; transition?: ClipTransition | null; color?: ClipColor | null };
+export type EffectsChange = { blend?: BlendMode | null; blur?: number | null; backdrop?: number | null; lut?: ClipLut | null; crop?: ClipCrop | null; matte?: ClipMatte | null; chroma?: ClipChroma | null; loop?: ClipLoop | null; motion?: ClipMotion | null; fit?: ClipFit; animIn?: ClipAnimation | null; animOut?: ClipAnimation | null; transition?: ClipTransition | null; color?: ClipColor | null };
 export type ApplyAllOptions = { choice: MotionPreset | "alternate"; intensity: number; smooth: boolean; fit: ClipFit | null };
 /** Qual parte do clipe o painel mostra (cada uma é uma mini-aba em Propriedades). */
 export type EffectsSection = "frame" | "color" | "animation" | "transition";
@@ -31,6 +33,10 @@ type Props = {
   locked: boolean;
   imageClipCount: number;
   onChange: (clipId: string, change: EffectsChange) => void;
+  playhead: number;
+  /** Muda o clipe no instante do playhead (posição, tamanho, rotação e opacidade podem ter keyframes). */
+  onEditClip: EditClip;
+  onSeek: (seconds: number) => void;
   onApplyAll: (options: ApplyAllOptions) => void;
   onCopyAnimations: (clipId: string) => void;
   /** Há um clipe colado antes deste na mesma trilha (dá para ter transição). */
@@ -173,7 +179,7 @@ export default function EffectsPanel(props: Props) {
               onClick={() => onChange(clip.id, { fit: fit === value ? "contain" : value })}>{label}</button>)}
         </div>
       </div>
-      <PlacementFields clip={clip} onChange={onChange} />
+      <PlacementFields {...props} />
       {props.media && <div className="caption-setting"><span>Corte</span>
         <button className="button secondary compact" onClick={() => props.onOpenCrop(clip.id)} title="Escolher o pedaço da imagem/vídeo que aparece (abre o editor de corte)">
           <Crop size={12} /> {clip.crop ? "Editar corte…" : "Cortar…"}</button>
@@ -241,28 +247,41 @@ function BlurFields({ clip, media, onChange, visualClipCount, onApplyBackdropAll
 }
 
 /** Posição, tamanho e rotação em números (o mesmo que arrastar as alças no preview). */
-function PlacementFields({ clip, onChange }: { clip: TimelineClip; onChange: (clipId: string, change: EffectsChange) => void }) {
-  const p = placementOf(clip);
-  const set = (change: Partial<typeof p>) => {
-    const next = cleanPlacement({ ...p, ...change });
-    onChange(clip.id, { placement: isIdentity(next) ? null : next });
-  };
-  const field = (label: string, value: number, apply: (value: number) => void, unit: string, step: number) =>
-    <label className="placement-field"><span>{label}</span>
-      <input type="number" step={step} value={Math.round(value * 10) / 10}
-        onChange={(event) => { const number = Number(event.target.value); if (event.target.value !== "" && Number.isFinite(number)) apply(number); }} />
+function PlacementFields({ clip, playhead, onEditClip, onSeek }: Props) {
+  const inside = timeInClip(clip, playhead), at = Math.min(clip.duration, Math.max(0, playhead - clip.start));
+  const [x, y] = channelAt(clip, "position", at), scale = channelAt(clip, "scale", at)[0], rotation = channelAt(clip, "rotation", at)[0], opacity = channelAt(clip, "opacity", at)[0];
+  const keyed = (channel: KeyChannel) => keysOf(clip, channel).length > 0;
+  /** Com keyframes, o valor é do instante do playhead: fora do clipe não há o que mudar. */
+  const blocked = (channel: KeyChannel) => keyed(channel) && inside === null;
+  const set = (channel: KeyChannel, values: number[]) => onEditClip(clip.id, (current, t) => setChannel(current, channel, t, values), `place-field:${clip.id}:${channel}:${keyed(channel) ? at.toFixed(2) : ""}`);
+  const button = (channel: KeyChannel) => <KeyButton clip={clip} channel={channel} playhead={playhead} onEditClip={onEditClip} onSeek={onSeek} />;
+  const field = (label: string, channel: KeyChannel, value: number, values: (value: number) => number[], unit: string, step: number) =>
+    <label className={`placement-field ${keyed(channel) ? "keyed" : ""}`}><span>{label}</span>
+      <input type="number" step={step} disabled={blocked(channel)} value={Math.round(value * 10) / 10}
+        onChange={(event) => { const number = Number(event.target.value); if (event.target.value !== "" && Number.isFinite(number)) set(channel, values(number)); }} />
       <em>{unit}</em></label>;
-  return <div className="placement-grid">
+  const channels: KeyChannel[] = [...PLACEMENT_CHANNELS, "opacity"];
+  return <><div className="placement-grid">
     <div className="placement-head"><span>Posição no quadro</span>
-      {!isIdentity(clip.placement) && <button className="link-button" onClick={() => onChange(clip.id, { placement: null })}
-        title="Volta ao centro, tamanho normal e sem rotação">Restaurar</button>}
+      {(!isIdentity(clip.placement) || hasKeys(clip, PLACEMENT_CHANNELS)) && <button className="link-button" title="Volta ao centro, tamanho normal e sem rotação (tira os keyframes). Ctrl+Z desfaz."
+        onClick={() => onEditClip(clip.id, (current) => { const { placement: _placement, ...rest } = clearKeys(current, PLACEMENT_CHANNELS, 0); return rest; })}>Restaurar</button>}
+      {button("position")}
     </div>
-    {field("X", p.x * 100, (value) => set({ x: value / 100 }), "%", 1)}
-    {field("Y", p.y * 100, (value) => set({ y: value / 100 }), "%", 1)}
-    {field("Tamanho", p.scale * 100, (value) => set({ scale: value / 100 }), "%", 5)}
-    {field("Rotação", p.rotation, (value) => set({ rotation: value }), "°", 5)}
+    {field("X", "position", x * 100, (value) => [value / 100, y], "%", 1)}
+    {field("Y", "position", y * 100, (value) => [x, value / 100], "%", 1)}
+    <div className="placement-head"><span>Tamanho</span>{button("scale")}</div>
+    <div className="placement-head"><span>Rotação</span>{button("rotation")}</div>
+    {field("", "scale", scale * 100, (value) => [value / 100], "%", 5)}
+    {field("", "rotation", rotation, (value) => [value], "°", 5)}
     <small>Ou arraste no preview: o meio move, os cantos mudam o tamanho e a bolinha gira (Shift: de 15 em 15°).</small>
-  </div>;
+  </div>
+    <div className="opacity-setting"><div className="placement-head"><span>Opacidade</span><b>{percent(opacity)}</b>{button("opacity")}</div>
+      <input type="range" min={0} max={1} step={0.01} value={opacity} disabled={blocked("opacity")} aria-label="Opacidade" title="Duplo clique volta a 100%"
+        onChange={(event) => set("opacity", [Number(event.target.value)])} onDoubleClick={() => set("opacity", [1])} /></div>
+    {!hasKeys(clip, channels) ? <p className="captions-hint">Para animar: clique no losango ◇ do ajuste, mova o playhead e mude o valor.</p>
+      : inside === null ? <p className="captions-hint">O playhead está fora deste clipe. Ponha em cima dele para mexer nos keyframes.</p> : null}
+    <CurveFields clip={clip} playhead={playhead} onEditClip={onEditClip} onSeek={onSeek} channels={channels} />
+  </>;
 }
 
 /** Transição do clipe anterior (colado na mesma trilha) para este, e o sorteio em todos os cortes. */

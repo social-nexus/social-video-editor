@@ -50,6 +50,21 @@ describe("XML para Premiere e DaVinci", () => {
     expect(v).toContain("<parameterid>speed</parameterid><name>speed</name><valuemin>-100000</valuemin><valuemax>100000</valuemax><value>200</value>");
   });
 
+  it("keyframes: posição, opacidade e volume viram pontos no tempo da mídia", () => {
+    const line: [number, number, number, number] = [0, 0, 1, 1];
+    const { text } = buildFcpXml(input([{ duration: 2, inPoint: 1, keys: {
+      position: [{ t: 0, v: [0, 0], c: line }, { t: 1, v: [0.5, 0], c: line }],
+      opacity: [{ t: 0.5, v: [1], c: "hold" }, { t: 1, v: [0.5], c: line }],
+      volume: [{ t: 0, v: [0], c: line }, { t: 1, v: [1], c: line }],
+    } }]));
+    const points = (xml: string, id: string) => [...new RegExp(`<parameterid>${id}</parameterid>.*?</parameter>`, "s").exec(xml)![0].matchAll(/<when>(\d+)<\/when><value>(.*?)<\/value>/g)].map((match) => [Number(match[1]), match[2]]);
+    const v = item(text, "v-c0");
+    expect(points(v, "center")).toEqual([[30, "<horiz>0</horiz><vert>0</vert>"], [60, "<horiz>0.28125</horiz><vert>0</vert>"], [90, "<horiz>0.28125</horiz><vert>0</vert>"]]);
+    expect(points(v, "opacity")).toEqual([[30, "100"], [45, "100"], [59, "100"], [60, "50"], [90, "50"]]);
+    expect(points(item(text, "a1-c0"), "level")).toEqual([[30, "0"], [60, "1"], [90, "1"]]);
+    expect(buildFcpXml(input([{ opacity: 0.4 }])).text).toMatch(/<name>Opacity<\/name><valuemin>0<\/valuemin><valuemax>100<\/valuemax><value>40<\/value><\/parameter>/);
+  });
+
   it("transição: bordas -1 e sobra do clipe anterior; sem sobra, fica o corte", () => {
     const { text, warnings } = buildFcpXml(input([{ duration: 2 }, { start: 2, transition: { type: "push-left", duration: 0.5 } }]));
     const [a, b] = [item(text, "v-c0"), item(text, "v-c1")];

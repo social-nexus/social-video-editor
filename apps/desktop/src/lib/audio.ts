@@ -1,5 +1,6 @@
 import type { TimelineClip, Track, TrackDucking } from "../types";
 import { roundTime } from "./time";
+import { volumeKeysAt } from "./keyframes";
 
 /** Volume do clipe (0–1); ausente = 100%. */
 export const clipVolume = (clip: Pick<TimelineClip, "volume">) =>
@@ -28,12 +29,12 @@ export function clampFade(clip: Pick<TimelineClip, "duration" | "fadeIn" | "fade
   return roundTime(Math.min(Math.max(0, value), Math.max(0, clip.duration - other)));
 }
 
-/** Ganho do clipe (0–1) no instante `time` da timeline: volume × fade de entrada × fade de saída. */
-export function clipGainAt(clip: Pick<TimelineClip, "start" | "duration" | "volume" | "fadeIn" | "fadeOut">, time: number) {
+/** Ganho do clipe (0–1) no instante `time` da timeline: volume × keyframes × fade de entrada × fade de saída. */
+export function clipGainAt(clip: Pick<TimelineClip, "start" | "duration" | "volume" | "fadeIn" | "fadeOut" | "keys">, time: number) {
   const { fadeIn, fadeOut } = effectiveFades(clip);
   const offset = time - clip.start;
   const remaining = clip.start + clip.duration - time;
-  let gain = clipVolume(clip);
+  let gain = clipVolume(clip) * volumeKeysAt(clip, offset);
   if (fadeIn > 0) gain *= Math.min(1, Math.max(0, offset / fadeIn));
   if (fadeOut > 0) gain *= Math.min(1, Math.max(0, remaining / fadeOut));
   return gain;

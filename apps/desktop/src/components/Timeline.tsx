@@ -5,7 +5,7 @@ import { effectiveAnimations } from "../lib/animations";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import ClipThumbs, { THUMB_MIN_HEIGHT } from "./ClipThumbs";
 import {
-  AudioLines, Bookmark, ChevronDown, Copy, Eye, EyeOff, Film, Lock, LockOpen, Magnet, Maximize2, Plus, Redo2, Scissors,
+  AudioLines, Bookmark, ChevronDown, Copy, Eye, EyeOff, Film, Lock, LockOpen, Magnet, Maximize2, Plus, Redo2, Scissors, Spline,
   Crop as CropIcon, Group, Mic, SquareSplitHorizontal, Unlink, Trash2, Type, Undo2, Ungroup, Volume2, VolumeX, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 import type { Marker, Caption, ClipAudio, ClipGeometry, MediaItem, TimelineClip, VoiceLevel, Track, TrackKind } from "../types";
@@ -17,6 +17,8 @@ import {
 import { freeBounds, trackKindFor, trackLabel , DEFAULT_TRACK_HEIGHT, TRACK_HEIGHT_PRESETS, trackHeight } from "../lib/tracks";
 import { activeGroups, expandGroups, groupTrackOffset, rangeSelection, shiftGroup, toggleGroup } from "../lib/selection";
 import { clipVolume, effectiveFades, formatPercent, trackVolume } from "../lib/audio";
+import { setChannel, volumeKeysAt } from "../lib/keyframes";
+import { KeyButton, KeyMarks, timeInClip, type EditClip } from "./KeyframeFields";
 import MarkerBar from "./MarkerBar";
 import ClipWaveform from "./ClipWaveform";
 import CaptionLane, { CaptionEditBar } from "./CaptionLane";
@@ -111,6 +113,9 @@ type Props = {
   onRemoveCaption: (id: string) => void;
   onToggleCaptions: () => void;
   onUpdateClipAudio: (clipId: string, change: ClipAudio) => void;
+  /** Muda o clipe no instante do playhead (keyframes de volume) ou move os keyframes dele. */
+  onEditClip: EditClip;
+  onOpenVolumeCurve: () => void;
   /** Velocidade do clipe (vídeos e GIFs). */
   onSetClipSpeed: (clipId: string, speed: number) => void;
   /** Abre o editor de corte do clipe. */
@@ -135,7 +140,7 @@ type Props = {
   /** Altura de uma trilha (null = todas); `gesture` junta o arraste num só passo de desfazer. */
   onSetTrackHeight: (trackId: string | null, height: number, gesture?: string) => void;
   /** Fim de um aparo em cascata: nova geometria do clipe e quanto os seguintes andam. */
-  onRippleTrim: (clipId: string, geometry: ClipGeometry, shift: number) => void;
+  onRippleTrim: (clipId: string, geometry: ClipGeometry, shift: number, fromStart: boolean) => void;
   /** Adiciona a transição padrão no corte antes deste clipe (e o seleciona). */
   onAddTransition: (clipId: string) => void;
   /** Mídia arrastada e solta numa trilha (ou numa trilha nova do tipo dado), no instante `start`. */
@@ -245,6 +250,19 @@ export default function Timeline(props: Props) {
     && ["audio", "video"].includes(mediaById.get(clip.mediaId)?.kind ?? ""));
 
   const selectedHasSound = Boolean(selectedMedia && selectedMedia.kind !== "image");
+  const volumeKeyed = Boolean(selectedClip?.keys?.volume);
+  /** Volume do clipe selecionado no instante do playhead. */
+  const volumeNow = selectedClip ? clipVolume(selectedClip) * volumeKeysAt(selectedClip, playhead - selectedClip.start) : 1;
+  function setVolumeNow(volume: number) {
+    if (!selectedClip) return;
+    if (!volumeKeyed) { props.onUpdateClipAudio(selectedClip.id, { volume }); return; }
+    props.onEditClip(selectedClip.id, (clip, t) => {
+      const next = setChannel(clip, "volume", t, [volume]);
+      // Mexer no volume tira o mudo.
+      if (next.volume === 0) delete next.volume;
+      return next;
+    }, `volume-key:${selectedClip.id}:${playhead.toFixed(2)}`);
+  }
 
   function commitFade(which: "fadeIn" | "fadeOut") {
     if (!selectedClip) return;
@@ -366,7 +384,7 @@ export default function Timeline(props: Props) {
       if (!commit || !current?.moved) return;
       if (current.group.length) propsRef.current.onMoveClips([...current.groupNow.values()]);
       else if (current.mode === "move") propsRef.current.onMoveClip(current.clipId, current.preview, current.trackId);
-      else if (current.ripple) propsRef.current.onRippleTrim(current.clipId, current.preview, current.shift);
+      else if (current.ripple) propsRef.current.onRippleTrim(current.clipId, current.preview, current.shift, current.mode === "trim-start");
       else propsRef.current.onUpdateClip(current.clipId, current.preview);
     };
     const up = () => finish(true);
@@ -661,6 +679,8 @@ export default function Timeline(props: Props) {
           {anims.outDur > 0 && <div className="clip-anim out" title="Animação de saída" style={{ width: anims.outDur * pps }} />}
         </>;
       })()}
+      {!narrow && clip.keys && <KeyMarks clip={clip} duration={geometry.duration} shift={drag?.clipId === clip.id && drag.mode === "trim-start" ? geometry.duration - clip.duration : 0}
+        pps={pps} locked={locked} playhead={playhead} onSelect={() => props.onSelectClip(clip)} onSeek={props.onPlayheadChange} onEditClip={props.onEditClip} />}
       {!locked && <div className="clip-handle start" style={{ width: handleWidth }} onPointerDown={(event) => beginDrag(event, clip, "trim-start")} />}
       {!narrow && (clip.text ? <Type size={13} /> : audio ? <AudioLines size={13} /> : <Film size={13} />)}
       {!narrow && <span>{clip.text ? textLabel(clip.text) : item?.name ?? (audio ? "Áudio" : "Mídia não vinculada")}</span>}
@@ -791,11 +811,14 @@ export default function Timeline(props: Props) {
       {selectedCaption && <CaptionEditBar caption={selectedCaption} onChange={props.onUpdateCaption} onRemove={props.onRemoveCaption} onNotice={props.onNotice} onResetPosition={props.onResetCaptionPosition} />}
       {selectedClip && selectedHasSound && !selectedLocked && <div className="clip-edit-controls clip-audio-controls">
         <span><Volume2 size={11} /> Som</span>
-        <label>Volume <input className="clip-volume-range" type="range" min={0} max={100} step={1} value={Math.round(clipVolume(selectedClip) * 100)}
-          aria-label="Volume do clipe" title="Duplo clique volta a 100%"
-          onChange={(event) => props.onUpdateClipAudio(selectedClip.id, { volume: Number(event.target.value) / 100 })}
-          onDoubleClick={() => props.onUpdateClipAudio(selectedClip.id, { volume: 1 })} />
-          <b className="mono">{formatPercent(clipVolume(selectedClip))}</b></label>
+        <label>Volume <input className="clip-volume-range" type="range" min={0} max={100} step={1} value={Math.round(volumeNow * 100)}
+          aria-label="Volume do clipe" title={volumeKeyed ? "Com keyframes: muda o volume no instante do playhead" : "Duplo clique volta a 100%"}
+          disabled={volumeKeyed && timeInClip(selectedClip, playhead) === null}
+          onChange={(event) => setVolumeNow(Number(event.target.value) / 100)}
+          onDoubleClick={() => setVolumeNow(1)} />
+          <b className="mono">{formatPercent(volumeNow)}</b></label>
+        <KeyButton clip={selectedClip} channel="volume" playhead={playhead} onEditClip={props.onEditClip} onSeek={props.onPlayheadChange} />
+        {volumeKeyed && <button className="button secondary compact" title="Escolher a curva do volume entre os keyframes" aria-label="Curva do volume" onClick={props.onOpenVolumeCurve}><Spline size={12} /></button>}
         <button className="button secondary compact" title="Silenciar só este clipe"
           onClick={() => props.onUpdateClipAudio(selectedClip.id, { volume: clipVolume(selectedClip) > 0 ? 0 : 1 })}>
           {clipVolume(selectedClip) > 0 ? <><VolumeX size={12} /> Mudo</> : <><Volume2 size={12} /> Som</>}</button>

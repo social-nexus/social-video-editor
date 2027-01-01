@@ -2,6 +2,7 @@ import type { MediaKind, TimelineClip, Track, TrackKind } from "../types";
 import { MIN_CLIP_DURATION, roundTime } from "./time";
 import { clipEnd, clipSpeed } from "./timeline";
 import { sliceMotion } from "./effects";
+import { shiftKeys } from "./keyframes";
 
 /** Altura das trilhas na timeline (px da faixa). */
 export const DEFAULT_TRACK_HEIGHT = 41;
@@ -87,7 +88,7 @@ export function overwriteRange(
     if (clipStop > end) {
       const cut = end - clipStart;
       keep({
-        ...withoutFadeIn,
+        ...shiftKeys(withoutFadeIn, -cut),
         ...part((end - clipStart) / clip.duration, 1),
         id: clipStart < start ? newId() : clip.id,
         start: roundTime(end),

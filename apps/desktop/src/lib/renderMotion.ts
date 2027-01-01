@@ -2,6 +2,7 @@ import type { AnimationType, ClipMotion, ClipTransition, TimelineClip } from "..
 import { transitionMotionExpr, transitionMoves } from "./transitions";
 import { effectiveAnimations } from "./animations";
 import { loopExpr } from "./loops";
+import { channelExpr, largestScale } from "./keyframes";
 
 /**
  * Expressões do ffmpeg (variável `t` = segundos desde o início do clipe) com a mesma
@@ -107,15 +108,17 @@ export function clipTransformExpr(clip: Pick<TimelineClip, "duration" | "motion"
  */
 export function motionFilters(
   expr: ClipTransformExpr, input: string, output: string, id: string,
-  size: { width: number; height: number; fps: number; length: number; factor: number },
+  /** `base`: tamanho do quadro que entra, se não for o do vídeo (girado, ele precisa de um quadro maior). */
+  size: { width: number; height: number; fps: number; length: number; factor: number; base?: { width: number; height: number } },
 ): string[] {
   const { width, height, fps, length, factor } = size;
   const bigW = width * factor, bigH = height * factor;
+  const from = size.base ?? { width, height };
   const dim = (base: number, squash: string) => `max(2,trunc(${base}*${mul(expr.scale, squash)}/2)*2)`;
   const chains = [
     // Fundo transparente: o que sobra em volta mostra as trilhas de baixo.
     `color=c=black@0:s=${bigW}x${bigH}:r=${fps}:d=${n(length)},format=yuva420p[bg${id}]`,
-    `[${input}]scale=w='${dim(bigW, expr.sx)}':h='${dim(bigH, expr.sy)}':eval=frame:flags=bicubic[sc${id}]`,
+    `[${input}]scale=w='${dim(from.width * factor, expr.sx)}':h='${dim(from.height * factor, expr.sy)}':eval=frame:flags=bicubic[sc${id}]`,
   ];
   let tail = `[bg${id}][sc${id}]overlay=x='(W-w)/2+W*${expr.x}':y='(H-h)/2+H*${expr.y}':eval=frame:shortest=1`;
   if (factor !== 1) tail += `,scale=${width}:${height}:flags=area`;
@@ -123,6 +126,41 @@ export function motionFilters(
   // A opacidade (fade) não entra aqui: é aplicada ao sobrepor (fadeBlend), revelando as camadas de baixo.
   chains.push(`${tail}[${output}]`);
   return chains;
+}
+
+/**
+ * Posição, tamanho e rotação com keyframes: gira num quadro onde a diagonal cabe e depois aumenta e desloca.
+ * Entra e sai um quadro W×H com transparência.
+ */
+export function keyedPlacementFilters(clip: Pick<TimelineClip, "placement" | "keys">, input: string, output: string, id: string,
+  size: { width: number; height: number; fps: number; length: number }): string[] {
+  const { width, height } = size;
+  const rotation = channelExpr(clip, "rotation"), largest = largestScale(clip);
+  const side = Math.ceil(Math.hypot(width, height) / 2) * 2;
+  const turned = rotation !== "0";
+  // Resolução dobrada para o movimento não tremer, enquanto o quadro aumentado couber na memória.
+  const factor = width * height * largest * largest <= 1920 * 1080 * 2.5 ? 2 : 1;
+  const expr = { scale: channelExpr(clip, "scale"), sx: "1", sy: "1", x: channelExpr(clip, "position", 0), y: channelExpr(clip, "position", 1), opacity: "1", fades: false };
+  return [
+    // c=black@0 limpa o quadro: sem isso o giro deixa rastro.
+    ...(turned ? [`[${input}]rotate=a='(${rotation})*PI/180':ow=${side}:oh=${side}:c=black@0:bilinear=1[rt${id}]`] : []),
+    ...motionFilters(expr, turned ? `rt${id}` : input, output, id, { ...size, factor, ...(turned ? { base: { width: side, height: side } } : {}) }),
+  ];
+}
+
+/** Opacidade (fixa ou com keyframes) multiplicada na transparência da camada. */
+export function opacityFilters(clip: Pick<TimelineClip, "opacity" | "keys">, input: string, output: string, id: string,
+  size: { width: number; height: number; fps: number; length: number }): string[] {
+  const expr = channelExpr(clip, "opacity", 0, "T");
+  if (!expr.includes("T")) return [`[${input}]format=yuva420p,lutyuv=a='val*${expr}'[${output}]`];
+  // A conta é feita num quadrinho de 16×16 e ampliada (em cada pixel do quadro inteiro seria muito lento).
+  return [
+    `[${input}]format=yuva420p,split[qa${id}][qb${id}]`,
+    `[qb${id}]alphaextract,format=gray[qc${id}]`,
+    `color=c=black:s=16x16:r=${size.fps}:d=${n(size.length + 1)},format=gray,geq=lum='255*(${expr})',scale=${size.width}:${size.height}:flags=neighbor[qd${id}]`,
+    `[qc${id}][qd${id}]blend=all_mode=multiply:shortest=1[qe${id}]`,
+    `[qa${id}][qe${id}]alphamerge[${output}]`,
+  ];
 }
 
 /**

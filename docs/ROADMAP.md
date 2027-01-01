@@ -23,9 +23,9 @@ A ordem pode mudar conforme o uso. Cada item é testado sozinho antes do próxim
 
 ### 0.5 — Keyframes
 
-- [ ] Keyframes de posição, tamanho, rotação e opacidade.
-- [ ] Keyframes de volume.
-- [ ] Curvas de movimento prontas e ajustáveis.
+- [x] Keyframes de posição, tamanho, rotação e opacidade.
+- [x] Keyframes de volume.
+- [x] Curvas de movimento prontas e ajustáveis.
 
 ### 0.6 — Assistente de IA
 

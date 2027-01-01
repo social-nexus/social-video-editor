@@ -28,7 +28,8 @@ import { blendCss } from "../lib/blend";
 import GifCanvas from "./GifCanvas";
 
 const isGifItem = (item: MediaItem) => /\.gif$/i.test(item.path ?? item.name);
-import { cleanPlacement, contentSize, hitsPlaced, placedBox, placedCorners, placementOf, placementTransform, snapBox, snapRotation, snapValue } from "../lib/placement";
+import { cleanPlacement, contentSize, hitsPlaced, placedBox, placedCorners, placementTransform, snapBox, snapRotation, snapValue } from "../lib/placement";
+import { largestScale, opacityAt, placementAt } from "../lib/keyframes";
 import { DEFAULT_GUIDES, type PreviewGuides } from "../lib/guides";
 
 /** Tolerância de dessincronia antes de reposicionar a mídia (segundos). */
@@ -357,6 +358,9 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
   const rememberAspect = (mediaId: string, aspect: number) =>
     setAspects((current) => Math.abs((current.get(mediaId) ?? 0) - aspect) < 1e-6 ? current : new Map(current).set(mediaId, aspect));
 
+  /** Posição, tamanho e rotação do clipe neste instante (com keyframes, mudam ao longo dele). */
+  const placementOf = (clip: TimelineClip) => placementAt(clip, playhead - clip.start);
+
   const active = clipsAt(clips, playhead);
   // Pedaços colados da mesma mídia usam o mesmo elemento (sem piscar no corte).
   const runs = useMemo(() => runIds(clips), [clips]);
@@ -619,7 +623,7 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
       // A animação de entrada/saída fica por fora do Ken Burns; a posição fica por fora de tudo (na camada).
       const anim = clipAnimationAt(clip, playhead);
       const transform = [motion ? motionTransform(motion) : undefined, animationTransform(anim), frameTransform(clipFrameAt(clip, playhead))].filter(Boolean).join(" ");
-      const opacity = anim.opacity * (incoming ? (incoming.hideIncoming ? 0 : incoming.opacity) : 1);
+      const opacity = anim.opacity * opacityAt(clip, playhead - clip.start) * (incoming ? (incoming.hideIncoming ? 0 : incoming.opacity) : 1);
       // Esticar: o elemento ganha o tamanho certo e a imagem preenche ele inteiro (deforma, como na exportação).
       const stretched = isStretched(clip);
       const backdrop = !clip.text && Boolean(clip.backdrop);
@@ -633,8 +637,8 @@ export default function ProgramMonitor({ media, tracks, clips, playhead, playing
         ...(filterOf(clip, pixel) ? { filter: filterOf(clip, pixel) } : {}) };
       // Texto: o aumento é desenhado direto nas letras (nítido) quando cabe no quadro.
       const placement = placementOf(clip);
-      const baked = clip.text && frame.width ? bakedScale(clip.text, placement.scale, frame.width, frame.height) : 1;
-      const layerPlacement = baked !== 1 ? { ...placement, scale: placement.scale / baked } : clip.placement;
+      const baked = clip.text && frame.width ? bakedScale(clip.text, largestScale(clip), frame.width, frame.height) : 1;
+      const layerPlacement = baked !== 1 ? { ...placement, scale: placement.scale / baked } : placement;
       // Chroma key e LUT: só depois que a cópia legível da mídia estiver pronta (até lá, mostra a original).
       const effects: PixelEffects = { chroma: clip.text ? undefined : clip.chroma, lut: lutOf(clip), lutStrength: clip.lut?.strength };
       const isGif = isGifItem(item);

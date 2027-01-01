@@ -88,9 +88,20 @@ export type TimelineClip = {
   matte?: ClipMatte;
   /** Grupo: clipes com o mesmo valor são selecionados e movidos juntos. Ausente (ou sem outro igual) = solto. */
   group?: string;
+  /** Opacidade da imagem (0–1). Ausente = 100%. */
+  opacity?: number;
+  /** Keyframes: posição, tamanho, rotação, opacidade e volume mudando ao longo do clipe. Valem no lugar do valor fixo. */
+  keys?: ClipKeys;
   /** Clipe de texto (título, chamada…): desenhado pelo editor, sem arquivo de mídia (mediaId vazio). */
   text?: ClipText;
 };
+
+export type KeyChannel = "position" | "scale" | "rotation" | "opacity" | "volume";
+/** Curva de um keyframe até o próximo: pontos de controle de uma Bézier (x1, y1, x2, y2), ou parado até ele. */
+export type KeyCurve = "hold" | [number, number, number, number];
+/** Keyframe: segundos desde o começo do clipe, valor (posição tem dois: x e y) e curva até o próximo. */
+export type Keyframe = { t: number; v: number[]; c: KeyCurve };
+export type ClipKeys = Partial<Record<KeyChannel, Keyframe[]>>;
 
 export type VoiceLevel = "light" | "medium" | "strong";
 

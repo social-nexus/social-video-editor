@@ -4,7 +4,7 @@ import type { TextRender } from "./render";
 import { ensureFont } from "./fonts";
 import { typewriterSteps } from "./text";
 import { bakedScale, drawText } from "./textRender";
-import { placementOf } from "./placement";
+import { largestScale } from "./keyframes";
 
 /** Máximo de quadros da máquina de escrever (textos muito longos revelam algumas letras por quadro). */
 const MAX_TYPEWRITER_FRAMES = 240;
@@ -39,7 +39,7 @@ export async function prepareTextRenders(state: TimelineState, width: number, he
   for (const clip of clips) {
     const text = clip.text!;
     await ensureFont(text.style.font, text.style.weight, text.style.italic);
-    const scale = bakedScale(text, placementOf(clip).scale, width, height);
+    const scale = bakedScale(text, largestScale(clip), width, height);
     const name = `t${index++}`;
     const steps = typewriterSteps(text);
     if (text.typewriter > 0 && steps > 0) {

@@ -34,7 +34,7 @@ const MAX_PIECES = 150;
 const looks = (clip: TimelineClip) => JSON.stringify(Object.entries({ ...clip, id: 0, start: 0, duration: 0, inPoint: 0, group: 0, fadeIn: 0, fadeOut: 0 })
   .filter(([, value]) => value !== undefined).sort(([a], [b]) => a < b ? -1 : 1));
 /** Efeitos que contam o tempo a partir do começo de cada clipe. */
-const timed = (clip: TimelineClip) => Boolean(clip.text || clip.motion || clip.animIn || clip.animOut || clip.loop || clip.matte || clip.transition);
+const timed = (clip: TimelineClip) => Boolean(clip.text || clip.motion || clip.animIn || clip.animOut || clip.loop || clip.matte || clip.transition || clip.keys);
 
 /** Exportação: junta pedaços vizinhos (clipes já em ordem de trilha e tempo) que podem sair de uma entrada só. */
 export function joinRuns(clips: TimelineClip[], all: TimelineClip[], canJoin: (clip: TimelineClip) => boolean): ClipRun[] {
