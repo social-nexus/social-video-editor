@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { AgentHost, type EditorApi } from "./agentHost";
 import type { ExportRequest } from "../components/ExportDialog";
+import { DEFAULT_DUCKING } from "./audio";
 import { emptyHistory, record, undo } from "./history";
 import type { MediaItem, TimelineState } from "../types";
 
@@ -9,6 +10,9 @@ const empty = (): TimelineState => ({ tracks: [{ id: "v1", kind: "video", hidden
 
 /** Fala (-20 dB) com pausas (-70 dB). */
 const speech = (seconds: number, pauses: number[][]) => Float32Array.from({ length: seconds * 100 }, (_, index) => pauses.some(([from, to]) => index >= from * 100 && index < to * 100) ? -70 : -20);
+
+/** Fala transcrita, no tempo do arquivo. */
+const said = [{ text: "Oi,", start: 1, end: 1.3 }, { text: "Zyx.", start: 1.4, end: 1.9, sure: 0.2 }, { text: "Tchau.", start: 5, end: 5.5 }];
 
 /** Editor de mentira, com histórico de verdade. */
 function setup(extra: Partial<EditorApi> = {}) {
@@ -24,6 +28,7 @@ function setup(extra: Partial<EditorApi> = {}) {
     listFolder: async () => disk.map((entry) => entry.path!), exists: async (path) => disk.some((entry) => entry.path === path) || path === "D:\\v\\velho.mp4",
     save: vi.fn(async (path) => path ?? "D:\\v\\escolhido.sveproj"), startExport: vi.fn(), frame: async (at) => `quadro-${at}`,
     levels: async () => speech(8, [[2, 4]]),
+    speech: { bytes: 565e6, ready: async () => true, download: async () => true, cancel: vi.fn(), transcribe: vi.fn(async () => ({ words: new Map([["snd1cccc", said]]), language: "pt" })) },
     analyzeReference: async (_path, start) => ({ info: { cortes: 3, inicio: start }, sheets: ["folha"] }), referenceFrames: async (_path, times) => times.map((time) => time > 50 ? "" : `ref-${time}`), ...extra,
   };
   const host = new AgentHost(() => api);
@@ -97,6 +102,83 @@ describe("cortar silêncio", () => {
     api.levels = async () => { api.edit({ ...api.state, clips: [{ ...api.state.clips[0], start: 10 }] }); return speech(8, [[2, 4]]); };
     await call("cortar_silencio", { clipes: ["fala"] });
     expect(api.state.clips.map((clip) => clip.start)).toEqual([10, 12.1]);
+  });
+});
+
+describe("legendas da fala", () => {
+  const voice = (): Partial<EditorApi> => ({ media: [item("snd1cccc", "voz.mp3", "audio", 8)], state: { ...empty(), clips: [{ id: "cvoz", mediaId: "snd1cccc", trackId: "a1", start: 10, duration: 6, inPoint: 0 }] } });
+  it("transcreve, põe as legendas no tempo da timeline num passo só e mostra as palavras duvidosas", async () => {
+    const { api, host, call } = setup(voice());
+    const done = await call("legendas_da_fala", { tamanho: "curtas" });
+    expect(done.error).toBe(false);
+    expect(done.text).toContain("2 legenda(s)");
+    expect(done.text).toContain('"Oi, Zyx.": Zyx.');
+    expect(api.state.captions.map((caption) => [caption.text, caption.start])).toEqual([["Oi, Zyx.", 11], ["Tchau.", 15]]);
+    expect(api.speech.transcribe).toHaveBeenCalledWith([{ mediaId: "snd1cccc", start: 0, end: 6 }], null, expect.any(Function));
+    expect(host.getSnapshot()).toMatchObject({ task: null, approval: null });
+    // Não passa por cima do que a pessoa pode ter revisado.
+    expect((await call("legendas_da_fala")).text).toContain("trocar_existentes");
+    expect((await call("legendas_da_fala", { trocar_existentes: true })).text).toContain("no lugar de 2");
+    expect(api.state.captions).toHaveLength(2);
+    await call("desfazer"); await call("desfazer");
+    expect(api.state.captions).toHaveLength(0);
+  });
+  it("sem o modelo, só baixa se a pessoa aprovar", async () => {
+    const { api, call, reply } = setup(voice());
+    api.speech.ready = async () => false;
+    api.speech.download = vi.fn(async () => true);
+    const no = call("legendas_da_fala");
+    expect((await reply(false)).title).toContain("565 MB");
+    expect((await no).text).toContain("não aprovou");
+    expect(api.speech.download).not.toHaveBeenCalled();
+    const yes = call("legendas_da_fala");
+    await reply(true);
+    await yes;
+    expect((await call("ver_andamento", { esperar: 2 })).text).toContain("2 legenda(s)");
+    api.speech.download = async () => { throw new Error("Sem internet."); };
+    const broken = call("legendas_da_fala", { trocar_existentes: true });
+    await reply(true);
+    expect(await broken).toMatchObject({ error: true, text: "Sem internet." });
+  });
+  it("durante a transcrição o agente não muda nada, a pessoa pode editar ou cancelar", async () => {
+    const { api, host, call } = setup(voice());
+    let finish: (heard: Awaited<ReturnType<EditorApi["speech"]["transcribe"]>>) => void = () => undefined;
+    api.speech.transcribe = () => new Promise((resolve) => { finish = resolve; });
+    api.speech.cancel = () => finish(null);
+    const first = call("legendas_da_fala");
+    await vi.waitFor(() => expect(host.getSnapshot().task).toBeTruthy());
+    expect((await call("editar_marcadores", { adicionar: [{ instante: 1 }] })).text).toContain("transcrição");
+    expect((await call("ver_projeto")).error).toBe(false);
+    host.getSnapshot().task!.cancel();
+    expect((await first).text).toContain("cancelou");
+    expect(api.state.captions).toHaveLength(0);
+    // A pessoa move a fala enquanto a IA ouve: as legendas vão para o lugar novo, depois que a janela dela fecha.
+    const second = call("legendas_da_fala");
+    await vi.waitFor(() => expect(host.getSnapshot().task).toBeTruthy());
+    api.edit({ ...api.state, clips: api.state.clips.map((clip) => ({ ...clip, start: 0 })) });
+    api.blockedBy = "Exportar";
+    finish({ words: new Map([["snd1cccc", said]]), language: "pt" });
+    await vi.waitFor(() => expect(host.getSnapshot().task!.text).toContain("Exportar"));
+    expect(api.state.captions).toHaveLength(0);
+    api.blockedBy = null;
+    await second;
+    expect(api.state.captions[0].start).toBe(1);
+    // Desligar o Assistente para a transcrição.
+    const third = call("legendas_da_fala", { trocar_existentes: true });
+    await vi.waitFor(() => expect(host.getSnapshot().task).toBeTruthy());
+    await host.set(false);
+    expect((await third).text).toContain("cancelou");
+  });
+  it("com som em duas trilhas, pergunta onde está a fala; clipe sem som é recusado", async () => {
+    const two = voice();
+    two.media!.push(item("vid1dddd", "cena.mp4", "video", 8), item("img1aaaa", "0-00.png", "image", null));
+    two.state!.clips.push({ id: "ccena", mediaId: "vid1dddd", trackId: "v1", start: 0, duration: 4, inPoint: 0 }, { id: "cfoto", mediaId: "img1aaaa", trackId: "v1", start: 4, duration: 4, inPoint: 0 });
+    const { api, call } = setup(two);
+    expect((await call("legendas_da_fala")).text).toContain("mais de uma trilha");
+    expect((await call("legendas_da_fala", { clipes: ["cfoto"] })).text).toContain("não tem som");
+    expect((await call("legendas_da_fala", { trilha: "A1" })).text).toContain("2 legenda(s)");
+    api.state = { ...api.state, captions: [], tracks: api.state.tracks.map((track) => track.id === "a1" ? { ...track, ducking: DEFAULT_DUCKING } : track) };
+    expect((await call("legendas_da_fala")).text).toContain("2 legenda(s)");
   });
 });
 

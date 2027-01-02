@@ -19,6 +19,7 @@ import { useVoicePreparation } from "./lib/voiceStore";
 import { validVoice } from "./lib/voice";
 import SpeechDialog from "./components/SpeechDialog";
 import { placeCaptions, speechSources } from "./lib/speech";
+import { cancelDownload, cancelSpeech, downloadSpeechModel, MODEL_BYTES, speechReady, transcribe } from "./lib/speechStore";
 import { retimeCaption, validWordTimes } from "./lib/captionTimes";
 import SilenceDialog, { type SilenceCut } from "./components/SilenceDialog";
 import { applyCuts, linkedClips, timeAfterCuts } from "./lib/silence";
@@ -2131,6 +2132,8 @@ export default function App() {
     save: saveForAgent,
     startExport: (request) => { setExportRequest(request); setExportOpen(true); },
     analyzeReference, referenceFrames, levels: loadLevels,
+    speech: { bytes: MODEL_BYTES, ready: speechReady, download: downloadSpeechModel, cancel: () => { cancelDownload(); cancelSpeech(); },
+      transcribe: (ranges, language, progress) => transcribe(ranges, media, language, progress) },
     frame: (at) => frameAt({ state: timelineRef.current, media, ratio, captionStyle }, at),
   };
   editorApiRef.current = editorApi;

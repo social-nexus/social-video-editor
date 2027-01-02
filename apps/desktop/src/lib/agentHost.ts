@@ -2,9 +2,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { ExportRequest, ExportStatus } from "../components/ExportDialog";
 import type { MediaItem, TimelineState } from "../types";
-import { AgentError, checkArgs, cutSilences, describeCaptions, describeProject, EDIT_TOOLS, endOf, findMedia, silenceSources, toolSchema, type Args } from "./agent";
+import { AgentError, captionSpeech, captionsOver, checkArgs, cutSilences, describeCaptions, describeProject, EDIT_TOOLS, endOf, findMedia, silenceSources, speechClips, toolSchema, type Args } from "./agent";
 import { applyPlan, planAssembly, type AssemblyItem } from "./autoassemble";
 import { timeAfterCuts } from "./silence";
+import { speechRanges, type SpeechRange } from "./speech";
+import type { SpeechWord } from "./speechCore";
 import { formatTimecode } from "./time";
 
 /**
@@ -34,6 +36,11 @@ export type EditorApi = {
   frame: (at: number) => Promise<string>;
   /** Volume da mídia em dB, 100 medidas por segundo. */
   levels: (item: MediaItem) => Promise<Float32Array>;
+  /** Transcrição neste computador. "download" devolve falso, e "transcribe" null, se foi cancelado. */
+  speech: {
+    bytes: number; ready: () => Promise<boolean>; download: (progress: (share: number) => void) => Promise<boolean>; cancel: () => void;
+    transcribe: (ranges: SpeechRange[], language: string | null, progress: (share: number) => void) => Promise<{ words: Map<string, SpeechWord[]>; language: string } | null>;
+  };
   analyzeReference: (path: string, start: number) => Promise<{ info: object; sheets: string[] }>;
   referenceFrames: (path: string, times: number[]) => Promise<string[]>;
 };
@@ -44,13 +51,16 @@ export type Approval = { id: number; title: string; lines: string[]; warning?: s
 export type LogEntry = { id: number; at: number; text: string; ok: boolean };
 type Job = { stage: "waiting" | "running" | "done" | "refused" | "error"; text: string };
 
-export type HostSnapshot = { on: boolean; error: string | null; approval: Approval | null; log: LogEntry[] };
+/** Trabalho demorado do agente que a pessoa pode acompanhar e cancelar. */
+export type Task = { text: string; cancel: () => void };
+
+export type HostSnapshot = { on: boolean; error: string | null; approval: Approval | null; task: Task | null; log: LogEntry[] };
 
 export const AGENT_KEY = "sve.agent";
 const MAX_LOG = 100;
 /** Os agentes costumam desistir de uma resposta em 60 s: a aprovação responde antes e continua na tela. */
 const WAIT = 40_000;
-const CHANGES = new Set([...Object.keys(EDIT_TOOLS), "importar_midias", "montagem_automatica", "cortar_silencio", "mudar_formato", "salvar_projeto", "exportar_video", "desfazer"]);
+const CHANGES = new Set([...Object.keys(EDIT_TOOLS), "importar_midias", "montagem_automatica", "cortar_silencio", "legendas_da_fala", "mudar_formato", "salvar_projeto", "exportar_video", "desfazer"]);
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const text = (value: string): ToolResult => ({ content: [{ type: "text", text: value }] });
 const inTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -64,7 +74,7 @@ function localPath(path: string, extension?: string): string {
 }
 
 export class AgentHost {
-  private snapshot: HostSnapshot = { on: false, error: null, approval: null, log: [] };
+  private snapshot: HostSnapshot = { on: false, error: null, approval: null, task: null, log: [] };
   private listeners = new Set<() => void>();
   private queue: Promise<unknown> = Promise.resolve();
   private switching: Promise<void> = Promise.resolve();
@@ -110,6 +120,7 @@ export class AgentHost {
     this.unlisten?.();
     this.unlisten = null;
     this.snapshot.approval?.answer(false);
+    this.snapshot.task?.cancel();
     if (this.snapshot.on) await invoke("agent_stop");
     this.show({ on: false, error: null });
   }
@@ -138,6 +149,7 @@ export class AgentHost {
     const api = this.api();
     if (CHANGES.has(tool)) {
       if (this.job?.stage === "waiting") throw new AgentError("A pessoa ainda não respondeu ao último pedido de aprovação. Use ver_andamento.");
+      if (this.snapshot.task) throw new AgentError("A transcrição da fala ainda está em andamento. Acompanhe com ver_andamento e mude o projeto depois.");
       if (api.blockedBy) throw new AgentError(`A pessoa está com a janela "${api.blockedBy}" aberta no editor. Tente de novo quando ela fechar.`);
     }
     // A referência é só lida e não faz parte do projeto: vale em qualquer tela.
@@ -159,6 +171,7 @@ export class AgentHost {
       case "mover_playhead": api.movePlayhead(args.instante); return text(`Playhead em ${formatTimecode(args.instante)}.`);
       case "importar_midias": return this.import(args.caminhos);
       case "cortar_silencio": return this.silence(args);
+      case "legendas_da_fala": return this.captions(args);
       case "montagem_automatica": return this.assemble(args);
       case "desfazer": return this.undo();
       case "mudar_formato": return this.format(args.formato);
@@ -168,13 +181,13 @@ export class AgentHost {
     }
   }
 
-  private async change(state: TimelineState, said: string) {
+  private async change(state: TimelineState, said?: string) {
     const before = this.api().state;
     if (state === before) return;
     this.api().edit(state);
     // Lembra só a sequência sem nada da pessoa no meio.
     this.mine = [...(this.mine[this.mine.length - 1] === before ? this.mine : []), state].slice(-100);
-    this.note(said);
+    if (said) this.note(said);
     await sleep(0);
   }
 
@@ -190,6 +203,41 @@ export class AgentHost {
     await this.change(state, said.split("\n")[0]);
     this.api().movePlayhead(playhead);
     return text(said);
+  }
+
+  /** Legendas a partir da fala: demora, então corre como um pedido acompanhado por ver_andamento. */
+  private async captions(args: Args): Promise<"job"> {
+    const { speech } = this.api(), { clips, label, track } = speechClips(this.context(), args);
+    const old = captionsOver(this.api().state, clips);
+    if (old && !args.trocar_existentes) throw new AgentError(`Já existem ${old} legenda(s) nesse trecho, talvez revisadas pela pessoa. Para trocar por novas, use trocar_existentes; para corrigir, use editar_legendas.`);
+    const listen = (download: boolean) => async (tell: (job: Job) => void): Promise<Job> => {
+      let cancelled = false;
+      const cancel = () => { cancelled = true; speech.cancel(); };
+      const show = (line: string) => { tell({ stage: "running", text: line }); this.show({ task: { text: line, cancel } }); };
+      const percent = (share: number) => `${Math.round(Math.min(1, share) * 100)}%`;
+      const stopped: Job = { stage: "refused", text: "A pessoa cancelou a transcrição. Nada mudou" };
+      try {
+        if (download) {
+          show("Baixando a IA de transcrição: 0%");
+          if (!await speech.download((share) => show(`Baixando a IA de transcrição: ${percent(share)}`)) || cancelled) return stopped;
+        }
+        show("Preparando a transcrição…");
+        const heard = await speech.transcribe(speechRanges(clips), args.idioma && args.idioma !== "auto" ? args.idioma : null, (share) => show(`Transcrevendo a fala (${label}): ${percent(share)}`));
+        if (!heard || cancelled) return stopped;
+        while (this.api().blockedBy && !cancelled) { show(`Transcrição pronta. Esperando a pessoa fechar a janela "${this.api().blockedBy}"`); await sleep(300); }
+        if (cancelled) return stopped;
+        // A pessoa pode ter editado enquanto isso: as palavras valem para os clipes como estão agora.
+        const ids = new Set(clips.map((clip) => clip.id)), { state } = this.api();
+        const now = this.api().screen === "editor" ? state.clips.filter((clip) => heard.words.has(clip.mediaId) && (track ? clip.trackId === track : ids.has(clip.id))).sort((a, b) => a.start - b.start) : [];
+        if (heard.words.size && !now.length) return { stage: "error", text: "A fala transcrita não está mais na timeline. Nada mudou" };
+        const made = captionSpeech(this.context(), now, heard, args.tamanho);
+        await this.change(made.state);
+        return { stage: "done", text: made.text };
+      } finally { this.show({ task: null }); }
+    };
+    if (await speech.ready()) return this.launch("Transcrever a fala", listen(false));
+    const size = `${Math.round(speech.bytes / 1e6)} MB`;
+    return this.ask({ title: `Baixar a IA que transcreve a fala (${size})`, lines: ["O assistente quer criar legendas a partir da fala. Para isso, o editor precisa de um modelo de IA (Whisper, da OpenAI) que não vem no instalador.", "Ele é baixado uma única vez do site Hugging Face e guardado neste computador. O som do seu vídeo não é enviado."], confirm: "Baixar e transcrever" }, listen(true));
   }
 
   private async undo(): Promise<ToolResult> {
@@ -277,6 +325,21 @@ export class AgentHost {
   }
 
   // ---- Aprovações -------------------------------------------------------------------------
+  /** Começa um trabalho que não precisa de aprovação. */
+  private launch(title: string, work: (tell: (job: Job) => void) => Promise<Job>): "job" {
+    if (this.job?.stage === "running") throw new AgentError("O último pedido ainda está em andamento. Use ver_andamento.");
+    const job: Job = { stage: "running", text: `Em andamento: ${title}` };
+    this.job = job;
+    this.carry(job, work);
+    return "job";
+  }
+
+  private carry(job: Job, work: (tell: (job: Job) => void) => Promise<Job>) {
+    const tell = (next: Job) => { Object.assign(job, next); };
+    void work(tell).catch((error): Job => ({ stage: "error", text: error instanceof Error ? error.message : String(error) }))
+      .then((end) => { tell(end); this.note(end.text.split("\n")[0], end.stage === "done"); });
+  }
+
   /** Mostra o pedido na tela e, se a pessoa aprovar, executa `work`. O agente acompanha por `follow`. */
   private ask(request: Omit<Approval, "id" | "answer">, work: (tell: (job: Job) => void) => Promise<Job>): "job" {
     if (this.job?.stage === "running") throw new AgentError("O último pedido ainda está em andamento. Use ver_andamento.");
@@ -288,8 +351,7 @@ export class AgentHost {
       this.show({ approval: null });
       if (!ok) { tell({ stage: "refused", text: `A pessoa não aprovou: ${request.title}. Não peça de novo sem ela pedir.` }); this.note(`Recusado: ${request.title}`, false); return; }
       tell({ stage: "running", text: `Aprovado, em andamento: ${request.title}` });
-      void work(tell).catch((error): Job => ({ stage: "error", text: error instanceof Error ? error.message : String(error) }))
-        .then((end) => { tell(end); this.note(end.text, end.stage === "done"); });
+      this.carry(job, work);
     };
     this.show({ approval: { ...request, id: this.next++, answer } });
     return "job";
@@ -297,7 +359,7 @@ export class AgentHost {
 
   private async follow(wait: number): Promise<ToolResult> {
     const job = this.job, limit = Date.now() + wait, stage = job?.stage;
-    if (!job) return text("Nenhum pedido que dependa de aprovação nesta sessão.");
+    if (!job) return text("Nenhum pedido em andamento nesta sessão.");
     while ((job.stage === "waiting" || (job.stage === "running" && stage === "running")) && Date.now() < limit) await sleep(200);
     // Depois de aprovar, salvar e mudar o formato levam um instante.
     if (stage === "waiting" && job.stage === "running") await sleep(600);

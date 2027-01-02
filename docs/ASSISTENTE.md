@@ -2,7 +2,7 @@
 
 O Assistente deixa um agente de IA que você já usa (Claude Code, Claude Desktop, Codex, Cursor e outros que aceitam MCP) editar o projeto aberto no Social Video Editor. Você pede por conversa, vê as mudanças na tela e faz a revisão final.
 
-> Ainda não está no instalador 0.2.0. Entra na próxima versão.
+> Disponível a partir da versão 0.3.0.
 
 ## Ligar
 
@@ -29,6 +29,7 @@ Depois abra uma conversa nova no agente. Com o editor aberto, teste com um pedid
 - **Montar:** "monte um vídeo com as mídias da pasta D:\Videos\viagem".
 - **Seguir uma referência:** "use D:\Videos\referencia.mp4 como referência e monte um vídeo nesse estilo com as mídias da pasta D:\Videos\viagem". O vídeo de referência precisa estar salvo no computador. O agente vê os cortes, o ritmo e as imagens, mas não ouve o som.
 - **Cortar silêncio:** "corte os silêncios da narração, mas mantenha a pausa antes do final". Confira o resultado ouvindo.
+- **Legendar a fala:** "crie legendas curtas a partir da narração e corrija os nomes". A transcrição roda no seu computador. Na primeira vez, o editor pede a sua aprovação para baixar o modelo de IA (565 MB). Peça as legendas depois dos cortes e confira o texto: nomes próprios costumam sair errados.
 - **Ajustar:** "coloque um título grande nos 3 primeiros segundos" ou "deixe a música mais baixa".
 
 ## O que fica sob o seu controle
@@ -36,11 +37,11 @@ Depois abra uma conversa nova no agente. Com o editor aberto, teste com um pedid
 - **Ctrl+Z** desfaz as mudanças do agente na timeline, uma por vez.
 - Salvar, exportar e mudar o formato de um projeto com clipes só acontecem se você aprovar na tela.
 - Trilhas travadas não são alteradas, e os arquivos originais nunca mudam.
-- O botão **Assistente ligado**, na barra de cima, mostra o que o agente fez e permite desligar.
+- O botão **Assistente ligado**, na barra de cima, mostra o que o agente fez, permite cancelar uma transcrição e desligar.
 
 ## Privacidade
 
-O editor não envia nada para a internet por causa do Assistente, e só programas deste computador conseguem usá-lo. Mas o que o agente lê (nomes de arquivos, textos, legendas e as imagens que ele pedir para ver) vai para a empresa que faz o agente.
+O editor não envia nada para a internet por causa do Assistente, e só programas deste computador conseguem usá-lo. Mas o que o agente lê (nomes de arquivos, textos, legendas, a transcrição da fala e as imagens que ele pedir para ver) vai para a empresa que faz o agente.
 
 ## Desligar ou desfazer a ligação
 

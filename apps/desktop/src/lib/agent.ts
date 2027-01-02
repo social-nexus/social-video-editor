@@ -12,6 +12,8 @@ import { makeLoop } from "./loops";
 import { DEFAULT_MARKER_COLOR, nextMarkerName, sortMarkers } from "./markers";
 import { normalizeAngle } from "./placement";
 import { placeClips, regroupAfterSplit, removeClips } from "./selection";
+import { buildSpeechCaptions, CAPTION_SIZES, placeCaptions, speechSources, unsureWords, wordsOnTimeline } from "./speech";
+import type { SpeechWord } from "./speechCore";
 import { applyCuts, clipLevels, DEFAULT_SILENCE, findSilences, linkedClips, suggestThreshold, totalOf, type TimeRange } from "./silence";
 import { DEFAULT_TEXT_DURATION, makeText, templateClip, TEXT_MEDIA_ID, TEXT_TEMPLATES, textLabel, validTextStyle } from "./text";
 import { formatSeconds, formatTimecode, MIN_CLIP_DURATION, roundTime } from "./time";
@@ -384,6 +386,44 @@ export function cutSilences(ctx: AgentContext, args: Args, levels: Map<string, F
     return applyCuts(current, entry.cuts, tracks, { hasSource: (clip) => sourceOf(ctx, clip) !== null, follow: args.legendas_acompanham ?? true });
   }, state);
   return { state: next, cuts, text: `Silêncio cortado: ${cuts.length} pausa(s), ${formatSeconds(Math.round(removed * 10) / 10)} s a menos.\n${summary}${warnings.size ? `\nAtenção: ${[...warnings].join(" ")}` : ""}\nOs clipes foram divididos: veja os ids novos com ver_projeto.` };
+}
+
+/** Clipes com a fala a transcrever: os pedidos, os da trilha pedida, ou os da única trilha com som (ou da trilha de voz). */
+export function speechClips(ctx: AgentContext, args: Args): { clips: TimelineClip[]; label: string; track?: string } {
+  const { state, media } = ctx, label = (track: Track) => trackLabel(track, state.tracks);
+  if (args.clipes) {
+    const clips = [...new Set((args.clipes as string[]).map((ref) => findById(state.clips, ref, "o clipe")))].sort((a, b) => a.start - b.start);
+    for (const clip of clips) {
+      if (clip.text || sourceOf(ctx, clip) === null) fail(`"${shortId(clip.id)}" não tem som para transcrever: use um clipe de vídeo ou de áudio.`);
+      if (mediaOf(ctx, clip)?.missing) fail(`O arquivo de "${nameOf(ctx, clip)}" não foi encontrado no computador.`);
+    }
+    return { clips, label: clips.length === 1 ? nameOf(ctx, clips[0]) : `${clips.length} clipes` };
+  }
+  const sources = speechSources(state, media, null, label), wanted = args.trilha ? findTrack(state, args.trilha) : null;
+  if (wanted) {
+    const source = sources.find((entry) => entry.id === wanted.id) ?? fail(`A trilha ${label(wanted)} não tem clipe com som para transcrever.`);
+    return { clips: source.clips, label: `trilha ${label(wanted)}`, track: wanted.id };
+  }
+  if (!sources.length) return fail("Nenhum clipe da timeline tem som para transcrever.");
+  const voice = sources.find((entry) => state.tracks.some((track) => track.id === entry.id && track.ducking));
+  if (sources.length > 1 && !voice) return fail(`Há som em mais de uma trilha (${sources.map((entry) => entry.label).join("; ")}). Diga em qual está a fala, em trilha ou clipes.`);
+  const chosen = voice ?? sources[0];
+  return { clips: chosen.clips, label: chosen.label.split(" · ")[0].toLowerCase().replace(/[va]\d+$/, (name) => name.toUpperCase()), track: chosen.id };
+}
+
+/** Legendas do projeto que estão nesses clipes (e seriam trocadas). */
+export const captionsOver = (state: TimelineState, clips: TimelineClip[]) => state.captions.length - placeCaptions(state.captions, [], clips).length;
+
+const SIZES: Record<string, string> = { curtas: "short", medias: "medium", longas: "long" };
+/** Palavras ouvidas (por mídia, no tempo do arquivo) → legendas nesses clipes, num passo só. */
+export function captionSpeech(ctx: AgentContext, clips: TimelineClip[], heard: { words: Map<string, SpeechWord[]>; language: string }, size = "medias"): AgentEdit {
+  const words = wordsOnTimeline(clips, heard.words);
+  if (!words.length) return { state: ctx.state, text: "Nenhuma fala foi encontrada neste som. Nada mudou." };
+  const fresh = buildSpeechCaptions(words, CAPTION_SIZES.find((entry) => entry.id === SIZES[size])!.letters), old = captionsOver(ctx.state, clips);
+  const unsure = unsureWords(fresh, words), doubts = fresh.filter((caption) => unsure.get(caption.id)!.length);
+  const list = doubts.slice(0, 60).map((caption) => `${shortId(caption.id)} (${caption.start} s) "${caption.text}": ${unsure.get(caption.id)!.join(", ")}`).join("\n");
+  return { state: { ...ctx.state, captions: placeCaptions(ctx.state.captions, fresh, clips) },
+    text: `${fresh.length} legenda(s) criada(s) a partir da fala${old ? `, no lugar de ${old} que já existia(m)` : ""}.${heard.language ? ` Idioma: ${heard.language}.` : ""}${doubts.length ? `\nPalavras que a IA não ouviu bem, em ${doubts.length} legenda(s):\n${list}${doubts.length > 60 ? "\n…" : ""}` : ""}\nConfira o texto com ver_legendas: nomes próprios e termos raros costumam sair errados.` };
 }
 
 function addTexts(ctx: AgentContext, args: Args): AgentEdit {

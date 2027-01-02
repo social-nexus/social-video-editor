@@ -10,7 +10,7 @@ const clock = (at: number) => new Date(at).toLocaleTimeString("pt-BR", { hour: "
 
 /** Aviso na barra de cima enquanto o Assistente está ligado, com o que ele fez. */
 export function AgentBadge({ host, onTurnOff, onSettings }: { host: AgentHost; onTurnOff: () => void; onSettings: () => void }) {
-  const { on, log } = useAgent(host);
+  const { on, log, task } = useAgent(host);
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!open) return;
@@ -21,8 +21,9 @@ export function AgentBadge({ host, onTurnOff, onSettings }: { host: AgentHost; o
   }, [open]);
   if (!on) return null;
   return <div className="agent-badge">
-    <button className="button secondary agent-on" aria-expanded={open} title="Um agente de IA pode editar este projeto. Clique para ver o que ele fez ou desligar." onClick={() => setOpen(!open)}><Bot size={16} /> Assistente ligado</button>
+    <button className="button secondary agent-on" aria-expanded={open} title="Um agente de IA pode editar este projeto. Clique para ver o que ele fez ou desligar." onClick={() => setOpen(!open)}>{task ? <><Loader2 size={16} className="spin" /> Assistente trabalhando</> : <><Bot size={16} /> Assistente ligado</>}</button>
     {open && <div className="agent-popover" role="dialog" aria-label="Assistente">
+      {task && <div className="agent-task"><span>{task.text}</span><button className="button secondary compact" onClick={task.cancel}>Cancelar</button></div>}
       <b>O que o Assistente fez</b>
       {log.length ? <ul>{log.map((entry) => <li key={entry.id} className={entry.ok ? "" : "bad"}><time>{clock(entry.at)}</time> <span>{entry.text}</span></li>)}</ul>
         : <p>Nada ainda. Peça algo ao seu agente de IA, por exemplo: “monte um vídeo com as fotos desta pasta”.</p>}
@@ -75,7 +76,7 @@ export function AgentSettings({ host, wanted, onToggle, onNotice }: { host: Agen
   const config = JSON.stringify({ mcpServers: { "social-video-editor": { command: program, args: ["--mcp"] } } }, null, 2);
   return <>
     <h3>Assistente de IA</h3>
-    <p className="settings-hint">Deixa um agente de IA que você já usa (Claude Code, Claude Desktop, Codex, Cursor…) editar o projeto aberto: montar, cortar, tirar silêncios, pôr textos e legendas, ajustar o som.
+    <p className="settings-hint">Deixa um agente de IA que você já usa (Claude Code, Claude Desktop, Codex, Cursor…) editar o projeto aberto: montar, cortar, tirar silêncios, criar legendas da fala, pôr textos, ajustar o som.
       Você vê tudo acontecer e o Ctrl+Z desfaz. Salvar e exportar sempre pedem a sua aprovação.</p>
     <label className="settings-row check"><input type="checkbox" checked={wanted} onChange={(event) => onToggle(event.target.checked)} /><span>Deixar um agente de IA editar</span></label>
     {wanted && <div className={`export-ffmpeg ${error ? "bad" : ""}`}>
@@ -88,6 +89,6 @@ export function AgentSettings({ host, wanted, onToggle, onNotice }: { host: Agen
     <p className="settings-hint">Só precisa fazer uma vez. Depois, com o editor aberto e a opção acima ligada, peça ao agente o que você quer.</p>
     <Snippet label="Claude Code: rode no terminal" text={`claude mcp add --scope user social-video-editor "--" "${program}" --mcp`} onNotice={onNotice} />
     <Snippet label="Claude Desktop, Cursor e outros: ponha no arquivo de configuração de MCP" text={config} onNotice={onNotice} />
-    <p className="settings-hint">O editor não manda nada para a internet. Mas o que o agente lê daqui (nomes dos arquivos, textos, legendas e as imagens que ele pedir para conferir) vai para a empresa dele, como tudo o que você conversa com ele.</p>
+    <p className="settings-hint">O editor não manda nada para a internet. Mas o que o agente lê daqui (nomes dos arquivos, textos, legendas, a transcrição da fala e as imagens que ele pedir para conferir) vai para a empresa dele, como tudo o que você conversa com ele.</p>
   </>;
 }

@@ -34,6 +34,9 @@ export const useSpeechModel = () => useSyncExternalStore((listener) => {
   return () => { listeners.delete(listener); };
 }, () => store);
 
+/** O modelo está neste computador? */
+export const speechReady = async () => !(await check()).length;
+
 let abort: AbortController | null = null;
 export const cancelDownload = () => abort?.abort();
 
@@ -71,8 +74,20 @@ async function fetchFile(file: typeof FILES[number], signal: AbortSignal, progre
 }
 
 const CHUNK = 8 << 20;
-export async function downloadModel(): Promise<void> {
-  if (store.download !== null) return;
+let downloading: Promise<void> | null = null;
+/** Baixa o que falta. Se já há um download em andamento, acompanha esse. */
+export const downloadModel = (): Promise<void> => downloading ??= download().finally(() => { downloading = null; });
+
+/** Baixa contando o progresso (0–1). Devolve falso se a pessoa cancelou. */
+export async function downloadSpeechModel(progress: (share: number) => void): Promise<boolean> {
+  const listener = () => progress((store.download ?? 0) / MODEL_BYTES);
+  listeners.add(listener);
+  try { await downloadModel(); } finally { listeners.delete(listener); }
+  if (store.error) throw new Error(store.error);
+  return store.ready === true;
+}
+
+async function download(): Promise<void> {
   abort = new AbortController();
   update({ download: 0, error: null });
   try {

@@ -11,6 +11,8 @@ import type { AgentHost } from "../lib/agentHost";
 import { FRAME_RATES, QUALITY_PRESETS, RESOLUTIONS, SPEED_PRESETS } from "../lib/render";
 
 type Section = "agent" | "general" | "export" | "ffmpeg" | "shortcuts" | "about";
+/** A partir desta versão do ffmpeg não há motivo para atualizar. */
+const FFMPEG_GOOD = 7;
 type FfmpegInfo = { path: string; version: string; major: number };
 
 type Props = {
@@ -173,12 +175,14 @@ export default function SettingsDialog({ version, recentCount, onClose, onResetP
           {section === "ffmpeg" && <>
             <h3>FFmpeg</h3>
             <p className="settings-hint">O editor usa o ffmpeg para exportar e fazer miniaturas. Sem escolher, usa o que estiver instalado no sistema (PATH).
-              Não precisa de placa de vídeo: codifica no processador (H.264).</p>
+              Com placa de vídeo compatível a exportação é mais rápida, mas ela não é obrigatória.</p>
             <div className={`export-ffmpeg ${ffmpegError ? "bad" : ""}`}>
               {checking ? <><Loader2 size={14} className="spin" /> <span>Testando…</span></>
                 : ffmpeg ? <><CheckCircle2 size={14} /> <span title={ffmpeg.path}>{ffmpeg.version.replace(/ Copyright.*/, "")}</span></>
                 : ffmpegError ? <><AlertTriangle size={14} /> <span>{ffmpegError}</span></> : null}
             </div>
+            {ffmpeg && (ffmpeg.major >= FFMPEG_GOOD ? <p className="settings-hint">Esta versão serve para o editor. <b>Você não precisa atualizar</b>, mesmo que saia uma mais nova.</p>
+              : <p className="settings-hint"><b>Esta versão é antiga</b> e pode falhar em alguns efeitos. Para atualizar, rode no PowerShell <code>winget install Gyan.FFmpeg</code>, feche e abra o editor e volte aqui{ffmpegPath ? ". Depois clique em “Usar o do sistema”" : ""}.</p>)}
             <div className="settings-row"><span>Em uso<small>{ffmpegPath || "o do sistema (PATH)"}</small></span>
               <span className="settings-actions">
                 <button className="button secondary compact" disabled={!inTauri()} onClick={chooseFfmpeg}>Escolher ffmpeg.exe…</button>

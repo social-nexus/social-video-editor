@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Captions, Download, Loader2, Pause, Play, Replace, Trash2, X } from "lucide-react";
 import { retimeCaption } from "../lib/captionTimes";
-import { buildSpeechCaptions, CAPTION_SIZES, speechRanges, wordsOfCaptions, wordsOnTimeline, type SpeechSource } from "../lib/speech";
+import { buildSpeechCaptions, CAPTION_SIZES, speechRanges, unsureWords, wordsOfCaptions, wordsOnTimeline, type SpeechSource } from "../lib/speech";
 import type { SpeechWord } from "../lib/speechCore";
 import { cancelDownload, cancelSpeech, downloadModel, inTauri, MODEL_BYTES, removeModel, transcribe, useSpeechModel } from "../lib/speechStore";
 import { formatTimecode } from "../lib/time";
@@ -19,8 +19,6 @@ function loadSaved(): Saved {
 }
 const lettersOf = (size: string) => CAPTION_SIZES.find((entry) => entry.id === size)!.letters;
 const megabytes = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;
-/** Abaixo disso o modelo costuma ter errado: a legenda aparece marcada para conferir. */
-const UNSURE = 0.5;
 
 type Props = {
   sources: SpeechSource[];
@@ -39,16 +37,18 @@ export default function SpeechDialog({ sources, media, replaced, onApply, onClos
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [rows, setRows] = useState<Caption[] | null>(null);
-  const [doubts, setDoubts] = useState<SpeechWord[]>([]);
+  const [heardWords, setHeardWords] = useState<SpeechWord[]>([]);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [find, setFind] = useState(""), [swap, setSwap] = useState("");
   const audioRef = useRef<HTMLAudioElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const alive = useRef(true);
+  /** A transcrição em andamento é desta janela (pode ser do Assistente, que continua). */
+  const listening = useRef(false);
   const source = sources.find((entry) => entry.id === sourceId) ?? sources[0];
   const working = progress !== null;
 
-  useEffect(() => { alive.current = true; return () => { alive.current = false; cancelSpeech(); }; }, []);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; if (listening.current) cancelSpeech(); }; }, []);
   // Esc só fecha antes de haver algo a perder.
   useEffect(() => {
     const key = (event: KeyboardEvent) => { if (event.key === "Escape" && !working && !rows) onClose(); };
@@ -68,19 +68,19 @@ export default function SpeechDialog({ sources, media, replaced, onApply, onClos
     setError(null);
     setProgress(0);
     try {
+      listening.current = true;
       const heard = await transcribe(speechRanges(source.clips), media, saved.language || null, (share) => { if (alive.current) setProgress(share); });
       if (!heard || !alive.current) return;
       const words = wordsOnTimeline(source.clips, heard.words);
       if (!words.length) { setError("Nenhuma fala foi encontrada neste som."); return; }
-      setDoubts(words.filter((word) => (word.sure ?? 1) < UNSURE));
+      setHeardWords(words);
       setRows(buildSpeechCaptions(words, lettersOf(saved.size)));
     } catch (reason) {
       if (alive.current) setError(reason instanceof Error ? reason.message : String(reason));
-    } finally { if (alive.current) setProgress(null); }
+    } finally { listening.current = false; if (alive.current) setProgress(null); }
   }
 
-  const unsureOf = useMemo(() => new Map((rows ?? []).map((row) => [row.id,
-    doubts.filter((word) => word.start >= row.start - 0.02 && word.start < row.end - 0.02 && row.text.split(/\s+/).includes(word.text)).map((word) => word.text)])), [rows, doubts]);
+  const unsureOf = useMemo(() => unsureWords(rows ?? [], heardWords), [rows, heardWords]);
   const unsureCount = [...unsureOf.values()].filter((words) => words.length).length;
 
   const editRow = (id: string, text: string) => setRows((current) => current!.map((row) => row.id === id ? retimeCaption(row, { ...row, text }) : row));

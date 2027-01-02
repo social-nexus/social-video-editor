@@ -631,6 +631,7 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .agent-popover li { display: flex; gap: 8px; line-height: 1.45; overflow-wrap: anywhere; }
 .agent-popover li.bad { color: #fdba74; }
 .agent-popover time { flex: none; color: #858591; font-variant-numeric: tabular-nums; }
+.agent-task { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 8px; background: #ec48991a; line-height: 1.45; }
 .agent-popover-foot { display: flex; justify-content: space-between; }
 .agent-backdrop { z-index: 200; }
 .unsaved-body .agent-line { margin-top: 4px; overflow-wrap: anywhere; }

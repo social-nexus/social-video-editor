@@ -99,6 +99,15 @@ export function buildSpeechCaptions(words: SpeechWord[], letters: number, newId:
   });
 }
 
+/** Abaixo disso o modelo costuma ter errado: a legenda aparece marcada para conferir. */
+const UNSURE = 0.5;
+/** Palavras que a IA não ouviu bem, por legenda (só as que continuam escritas nela). */
+export function unsureWords(captions: Caption[], words: SpeechWord[]): Map<string, string[]> {
+  const doubts = words.filter((word) => (word.sure ?? 1) < UNSURE);
+  return new Map(captions.map((row) => [row.id,
+    doubts.filter((word) => word.start >= row.start - 0.02 && word.start < row.end - 0.02 && row.text.split(/\s+/).includes(word.text)).map((word) => word.text)]));
+}
+
 /** Legendas já revisadas → palavras, para dividir de novo em outro tamanho sem perder as correções. */
 export const wordsOfCaptions = (captions: Caption[]): SpeechWord[] =>
   captions.flatMap((caption) => captionWords(caption).map(({ text, start, end }) => ({ text, start, end })));
