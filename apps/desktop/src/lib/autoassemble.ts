@@ -1,4 +1,6 @@
+import type { MediaItem, TimelineClip, TimelineState, TrackKind } from "../types";
 import { formatSeconds, formatTimecode, MIN_CLIP_DURATION, roundTime } from "./time";
+import { firstTrackFor, newTrack } from "./tracks";
 
 /**
  * Lê o instante (em segundos) escrito no começo do nome do arquivo.
@@ -121,4 +123,27 @@ export function planAssembly(items: AssemblyItem[], options: AssemblyOptions): A
     issues.push({ level: "info", message: "Alguns vídeos ainda estão sendo medidos; as durações podem mudar em instantes." });
   }
   return { clips, skipped, issues, end: roundTime(end) };
+}
+
+/**
+ * Põe a montagem na timeline, com a narração embaixo. Timeline vazia: usa V1/A1.
+ * Senão (ou se travadas): trilhas novas, sem tocar no que já existe.
+ */
+export function applyPlan(state: TimelineState, plan: AssemblyPlan, narration: MediaItem | null): TimelineState {
+  const reuse = state.clips.length === 0;
+  let tracks = state.tracks;
+  const pickTrack = (kind: TrackKind) => {
+    const existing = reuse ? firstTrackFor(tracks, kind) : null;
+    if (existing) return existing;
+    const created = newTrack(kind);
+    tracks = [...tracks, created];
+    return created;
+  };
+  const videoTrack = pickTrack("video");
+  const added: TimelineClip[] = plan.clips.map((clip) => ({
+    id: crypto.randomUUID(), mediaId: clip.mediaId, trackId: videoTrack.id, start: clip.start, duration: clip.duration, inPoint: 0,
+    ...(clip.speed && clip.speed !== 1 ? { speed: clip.speed } : {}),
+  }));
+  if (narration?.duration) added.push({ id: crypto.randomUUID(), mediaId: narration.id, trackId: pickTrack("audio").id, start: 0, duration: roundTime(narration.duration), inPoint: 0 });
+  return { ...state, tracks, clips: [...state.clips, ...added] };
 }

@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { AlertTriangle, CheckCircle2, Clapperboard, Download, Info, Keyboard, Loader2, Settings2, SlidersHorizontal, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clapperboard, Download, Info, Keyboard, Loader2, Settings2, SlidersHorizontal, X, Bot } from "lucide-react";
 import {
   appSettings, AUTO_SAVE_OPTIONS, DEFAULT_EXPORT, DEFAULT_SETTINGS, FFMPEG_KEY, loadExportSettings, RATIO_OPTIONS, saveExportSettings, saveSettings,
   type AppSettings, type ExportSettings,
 } from "../lib/settings";
+import { AgentSettings } from "./AgentPanel";
+import type { AgentHost } from "../lib/agentHost";
 import { FRAME_RATES, QUALITY_PRESETS, RESOLUTIONS, SPEED_PRESETS } from "../lib/render";
 
-type Section = "general" | "export" | "ffmpeg" | "shortcuts" | "about";
+type Section = "agent" | "general" | "export" | "ffmpeg" | "shortcuts" | "about";
 type FfmpegInfo = { path: string; version: string; major: number };
 
 type Props = {
@@ -18,6 +20,9 @@ type Props = {
   onResetPanels: () => void;
   onClearRecent: () => void;
   onNotice: (message: string) => void;
+  /** Aba que abre primeiro. */
+  section?: Section;
+  agent: { host: AgentHost; wanted: boolean; onToggle: (on: boolean) => void };
 };
 
 const inTauri = () => "__TAURI_INTERNALS__" in window;
@@ -45,8 +50,8 @@ const SHORTCUTS: [string, string][] = [
 ];
 
 /** Configurações do app (ficam neste computador). */
-export default function SettingsDialog({ version, recentCount, onClose, onResetPanels, onClearRecent, onNotice }: Props) {
-  const [section, setSection] = useState<Section>("general");
+export default function SettingsDialog({ version, recentCount, onClose, onResetPanels, onClearRecent, onNotice, section: first = "general", agent }: Props) {
+  const [section, setSection] = useState<Section>(first);
   const [settings, setSettings] = useState<AppSettings>(() => appSettings());
   const [exportSettings, setExportSettings] = useState<ExportSettings>(() => loadExportSettings());
   const [ffmpegPath, setFfmpegPath] = useState(() => localStorage.getItem(FFMPEG_KEY) ?? "");
@@ -93,6 +98,7 @@ export default function SettingsDialog({ version, recentCount, onClose, onResetP
     { id: "general", label: "Geral", icon: SlidersHorizontal },
     { id: "export", label: "Exportação", icon: Download },
     { id: "ffmpeg", label: "FFmpeg", icon: Clapperboard },
+    { id: "agent", label: "Assistente", icon: Bot },
     { id: "shortcuts", label: "Atalhos", icon: Keyboard },
     { id: "about", label: "Sobre", icon: Info },
   ];
@@ -180,6 +186,8 @@ export default function SettingsDialog({ version, recentCount, onClose, onResetP
                 <button className="button secondary compact" onClick={() => checkFfmpeg()}>Testar</button>
               </span></div>
           </>}
+
+          {section === "agent" && <AgentSettings {...agent} onNotice={onNotice} />}
 
           {section === "shortcuts" && <>
             <h3>Atalhos do teclado</h3>

@@ -216,18 +216,8 @@ fn same_file(a: &str, b: &str) -> bool {
     canon(a).to_string_lossy().to_lowercase() == canon(b).to_string_lossy().to_lowercase()
 }
 
-/// Começa a exportação. Emite "render-progress" (segundos já gravados) e, no fim, "render-done".
-#[tauri::command]
-pub fn start_render(app: tauri::AppHandle, state: State<RenderState>, job: RenderJob) -> Result<(), String> {
-    if state.child.lock().unwrap().is_some() {
-        return Err("Já existe uma exportação em andamento.".into());
-    }
-    if job.sources.iter().any(|source| same_file(source, &job.output)) {
-        return Err("O arquivo de saída não pode ser uma das mídias do projeto.".into());
-    }
-    let info = ffmpeg_info(Some(job.ffmpeg.clone()))?;
-
-    // O grafo de filtros vai num arquivo temporário (a linha de comando do Windows tem limite de tamanho).
+/// O grafo de filtros (e as legendas) em arquivos temporários: a linha de comando do Windows tem limite de tamanho.
+fn write_job_files(job: &RenderJob) -> Result<(PathBuf, PathBuf), String> {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     let filter_path = std::env::temp_dir().join(format!("sve-filter-{}-{stamp}.txt", std::process::id()));
     let ass_path = std::env::temp_dir().join(format!("sve-captions-{}-{stamp}.ass", std::process::id()));
@@ -239,6 +229,39 @@ pub fn start_render(app: tauri::AppHandle, state: State<RenderState>, job: Rende
         } else { fonts_dir_option() });
     }
     std::fs::write(&filter_path, &filter).map_err(|e| format!("Não foi possível preparar a exportação: {e}"))?;
+    Ok((filter_path, ass_path))
+}
+
+/// Um quadro do vídeo pronto em JPEG (base64), no instante `seconds` do trabalho. Só grava os temporários.
+#[tauri::command(async)]
+pub fn render_frame(job: RenderJob, seconds: f64) -> Result<String, String> {
+    let info = ffmpeg_info(Some(job.ffmpeg.clone()))?;
+    let (filter_path, ass_path) = write_job_files(&job)?;
+    let output = command(&info.path).args(["-hide_banner", "-loglevel", "error", "-nostdin"]).args(&job.inputs)
+        .args([if info.major >= 7 { "-/filter_complex" } else { "-filter_complex_script" }, &filter_path.to_string_lossy()])
+        .args(["-map", "[vout]", "-ss", &format!("{:.3}", seconds.max(0.0)), "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "-"])
+        .stdin(Stdio::null()).output();
+    let _ = std::fs::remove_file(&filter_path);
+    let _ = std::fs::remove_file(&ass_path);
+    let output = output.map_err(|e| format!("Não foi possível iniciar o ffmpeg: {e}"))?;
+    if !output.status.success() || output.stdout.len() < 100 {
+        return Err(format!("Não foi possível desenhar o quadro. {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(base64(&output.stdout))
+}
+
+/// Começa a exportação. Emite "render-progress" (segundos já gravados) e, no fim, "render-done".
+#[tauri::command]
+pub fn start_render(app: tauri::AppHandle, state: State<RenderState>, job: RenderJob) -> Result<(), String> {
+    if state.child.lock().unwrap().is_some() {
+        return Err("Já existe uma exportação em andamento.".into());
+    }
+    if job.sources.iter().any(|source| same_file(source, &job.output)) {
+        return Err("O arquivo de saída não pode ser uma das mídias do projeto.".into());
+    }
+    let info = ffmpeg_info(Some(job.ffmpeg.clone()))?;
+
+    let (filter_path, ass_path) = write_job_files(&job)?;
     let filter_arg = filter_path.to_string_lossy().into_owned();
 
     let (output, first_args, fallback) = (job.output.clone(), job.output_args.clone(), job.fallback_args.clone());
@@ -336,7 +359,7 @@ pub fn cancel_render(state: State<RenderState>) {
     }
 }
 
-fn base64(bytes: &[u8]) -> String {
+pub fn base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
     for chunk in bytes.chunks(3) {

@@ -1,6 +1,3 @@
-import { prepareTextRenders, toBase64 } from "../lib/textExport";
-import { captionWeight, SEGOE, STATIC_FONT_FILES } from "../lib/fonts";
-import type { CaptionFontInfo } from "../lib/assCaptions";
 import { FFMPEG_KEY, loadExportSettings, saveExportSettings, type ExportSettings } from "../lib/settings";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -10,14 +7,16 @@ import { AlertTriangle, CheckCircle2, Clapperboard, Info, Loader2, X } from "luc
 import type { CaptionStyle, MediaItem, TimelineState } from "../types";
 import {
   buildRenderPlan, FRAME_RATES, outputSize, QUALITY_PRESETS, renderDuration, RESOLUTIONS, SPEED_PRESETS,
-  type ProbeInfo, type RenderSettings,
+  type RenderSettings,
 } from "../lib/render";
 import { ENCODER_LABELS, encoderCandidates, type EncoderId } from "../lib/encoders";
 import { formatTimecode } from "../lib/time";
-import { prepareLuts } from "../lib/lutStore";
-import { prepareMattes } from "../lib/matteStore";
-import { prepareVoices } from "../lib/voiceStore";
+import { exclusive, prepareRender, setExporting } from "../lib/exportPrep";
 import { buildEdl, buildFcpXml, type MediaDetails } from "../lib/interchange";
+
+export type ExportStatus = { stage: "rendering"; progress: number } | { stage: "done"; output: string; seconds: number } | { stage: "error"; message: string } | { stage: "cancelled" };
+/** Exportação pedida pelo Assistente e já aprovada pela pessoa: começa sozinha e conta como está indo. */
+export type ExportRequest = { output: string | null; settings: Partial<ExportSettings>; onStatus: (status: ExportStatus) => void };
 
 type Props = {
   state: TimelineState;
@@ -25,6 +24,7 @@ type Props = {
   captionStyle: CaptionStyle;
   ratio: string;
   projectName: string;
+  request?: ExportRequest | null;
   onClose: () => void;
   onNotice: (message: string) => void;
 };
@@ -40,8 +40,8 @@ const inTauri = () => "__TAURI_INTERNALS__" in window;
 const safeName = (name: string) => name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").trim() || "video";
 
 /** Janela de exportação: escolhe qualidade, roda o ffmpeg e mostra o progresso. */
-export default function ExportDialog({ state, media, captionStyle, ratio, projectName, onClose, onNotice }: Props) {
-  const [saved, setSaved] = useState<Saved>(loadSaved);
+export default function ExportDialog({ state, media, captionStyle, ratio, projectName, request, onClose, onNotice }: Props) {
+  const [saved, setSaved] = useState<Saved>(() => ({ ...loadSaved(), ...request?.settings }));
   const [ffmpegPath, setFfmpegPath] = useState(() => localStorage.getItem(FFMPEG_KEY) ?? "");
   const [ffmpeg, setFfmpeg] = useState<FfmpegInfo | null>(null);
   const [ffmpegError, setFfmpegError] = useState<string | null>(null);
@@ -53,6 +53,8 @@ export default function ExportDialog({ state, media, captionStyle, ratio, projec
   const outputRef = useRef("");
   phaseRef.current = phase;
   const rendering = phase.kind === "rendering";
+  const aliveRef = useRef(true);
+  useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; }; }, []);
 
   const duration = renderDuration(state);
   const size = outputSize(ratio, saved.resolution);
@@ -64,7 +66,9 @@ export default function ExportDialog({ state, media, captionStyle, ratio, projec
     encoder: saved.gpu ? gpu ?? null : null,
   };
 
-  useEffect(() => { saveExportSettings(saved); }, [saved]);
+  // O que o Assistente pediu vale só para esta exportação.
+  useEffect(() => { if (!request) saveExportSettings(saved); }, [saved]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setExporting(rendering); return () => setExporting(false); }, [rendering]);
 
   // Procura o ffmpeg (o escolhido ou o do PATH).
   useEffect(() => {
@@ -134,33 +138,22 @@ export default function ExportDialog({ state, media, captionStyle, ratio, projec
     setFfmpegPath("");
   }
 
-  async function startExport() {
+  /** `ready` = caminho já aprovado (pedido do Assistente); sem ele, a pessoa escolhe. */
+  async function startExport(ready?: string | null) {
     if (!ffmpeg || rendering) return;
-    const output = await save({ title: "Exportar vídeo", defaultPath: `${safeName(projectName)}.mp4`, filters: [{ name: "Vídeo MP4", extensions: ["mp4"] }] });
-    if (!output) return;
+    const output = ready || await save({ title: "Exportar vídeo", defaultPath: `${safeName(projectName)}.mp4`, filters: [{ name: "Vídeo MP4", extensions: ["mp4"] }] });
+    if (!output) { request?.onStatus({ stage: "cancelled" }); return; }
     const target = /\.mp4$/i.test(output) ? output : `${output}.mp4`;
     try {
-      const paths = [...new Set(state.clips.map((clip) => media.find((item) => item.id === clip.mediaId)?.path).filter((path): path is string => Boolean(path)))];
-      const infos = await invoke<ProbeInfo[]>("probe_media", { ffmpeg: ffmpeg.path, paths });
-      const probes = new Map(paths.map((path, index) => [path, infos[index]]));
-      // Textos: desenhados agora, no tamanho do vídeo (mesmo desenho do preview).
-      const texts = await prepareTextRenders(state, settings.width, settings.height);
-      // Fonte das legendas: a do editor vai sozinha numa pasta temporária (no peso certo).
-      let captionFont: CaptionFontInfo | null = null;
-      const fontFile = captionsForExport ? STATIC_FONT_FILES[captionsForExport.font]?.[captionWeight(captionsForExport.font, captionsForExport.weight)] : undefined;
-      if (captionsForExport && captionsForExport.font !== SEGOE) {
-        const data = fontFile ? await fetch(`/fonts/${fontFile}`).then((response) => response.arrayBuffer()).then(toBase64) : undefined;
-        captionFont = await invoke<CaptionFontInfo>("caption_font", { family: captionsForExport.font, data });
-      }
-      // LUTs: depois dos textos, que limpam a pasta temporária.
-      const luts = await prepareLuts(state);
-      const { mattes, missing } = await prepareMattes(state, media);
-      if (missing) throw new Error(`${missing === 1 ? "1 clipe está" : `${missing} clipes estão`} com "Remover fundo" ligado, mas sem a análise deste trecho. Selecione o clipe, abra a aba Cor e clique em "Analisar" (ou desligue a opção).`);
-      const voices = await prepareVoices(state, media);
-      const plan = buildRenderPlan(state, media, probes, settings, duration, captionsForExport, texts, captionFont, luts, mattes, voices);
+      const job = await exclusive(async () => {
+        const ready = await prepareRender({ ffmpeg: ffmpeg.path, state, media, settings, duration, captionStyle: captionsForExport, output: target });
+        setExporting(aliveRef.current);
+        return ready;
+      });
+      if (!aliveRef.current) return; // a janela foi fechada durante a preparação
       outputRef.current = target;
       setPhase({ kind: "rendering", done: 0, startedAt: Date.now(), fellBack: false });
-      await invoke("start_render", { job: { ffmpeg: ffmpeg.path, inputs: plan.inputs, filter: plan.filter, outputArgs: plan.outputArgs, fallbackArgs: plan.fallbackArgs, output: target, sources: plan.sources, ass: plan.ass, bundledCaptionFont: Boolean(fontFile) } });
+      await invoke("start_render", { job });
     } catch (error) {
       setPhase({ kind: "error", message: error instanceof Error ? error.message : String(error) });
     }
@@ -187,6 +180,25 @@ export default function ExportDialog({ state, media, captionStyle, ratio, projec
       setPhase({ kind: "error", message: error instanceof Error ? error.message : String(error) });
     } finally { setPreparing(false); }
   }
+
+  // Pedido do Assistente, já aprovado: começa sozinho quando o ffmpeg e a placa estiverem prontos.
+  const startedRef = useRef(false);
+  useEffect(() => {
+    if (!request || startedRef.current) return;
+    if (ffmpegError) { startedRef.current = true; request.onStatus({ stage: "error", message: ffmpegError }); return; }
+    if (!ffmpeg || (saved.gpu && gpu === undefined)) return;
+    startedRef.current = true;
+    void startExport(request.output);
+  }, [ffmpeg, ffmpegError, gpu]); // eslint-disable-line react-hooks/exhaustive-deps
+  const statusRef = useRef(request?.onStatus);
+  useEffect(() => {
+    const tell = statusRef.current;
+    if (!tell) return;
+    if (phase.kind === "rendering") tell({ stage: "rendering", progress: Math.min(1, phase.done / duration) });
+    else if (phase.kind === "done") tell({ stage: "done", output: phase.output, seconds: phase.seconds });
+    else if (phase.kind === "error") tell({ stage: "error", message: phase.message });
+    else if (startedRef.current && outputRef.current) tell({ stage: "cancelled" });
+  }, [phase]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const progress = phase.kind === "rendering" ? Math.min(1, phase.done / duration) : 0;
   const elapsed = phase.kind === "rendering" ? (Date.now() - phase.startedAt) / 1000 : 0;

@@ -2,8 +2,10 @@ use std::fs;
 use std::path::Path;
 use tauri::Manager;
 
+mod agent;
 mod fonts;
 mod loudness;
+mod reference;
 mod speech;
 mod matte;
 mod render;
@@ -226,25 +228,33 @@ fn list_media_files(folder: String) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
+fn context() -> tauri::Context { tauri::generate_context!() }
+
+/// Ponte entre um agente de IA e o editor aberto (sem janela).
+pub fn run_mcp() { agent::bridge(&context().config().identifier) }
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(render::RenderState::default())
         .manage(matte::MatteState::default())
+        .manage(agent::AgentState::default())
         .invoke_handler(tauri::generate_handler![
             app_version, save_project_file, read_project_file, media_file_info, list_media_files, read_text_file, write_text_file, paths_exist, autosave_write, autosave_list, autosave_remove, save_recording, read_media_file, open_link,
-            render::ffmpeg_info, render::probe_media, render::media_details, render::start_render, render::cancel_render, render::pick_encoder, render::media_thumbnail, render::media_frame,
-            matte::matte_model, matte::matte_begin, matte::matte_next, matte::matte_put, matte::matte_finish, matte::matte_cancel, matte::matte_list, matte::matte_read, loudness::audio_levels, speech::speech_missing, speech::speech_put, speech::speech_read, speech::speech_remove, speech::speech_audio, voice::voice_files, voice::voice_make,
+            render::ffmpeg_info, render::probe_media, render::media_details, render::start_render, render::cancel_render, render::pick_encoder, render::media_thumbnail, render::media_frame, render::render_frame,
+            agent::agent_start, agent::agent_stop, agent::agent_reply, agent::agent_program,
+            matte::matte_model, matte::matte_begin, matte::matte_next, matte::matte_put, matte::matte_finish, matte::matte_cancel, matte::matte_list, matte::matte_read, loudness::audio_levels, reference::reference_scan, reference::reference_frames, speech::speech_missing, speech::speech_put, speech::speech_read, speech::speech_remove, speech::speech_audio, voice::voice_files, voice::voice_make,
             fonts::list_system_fonts, fonts::clear_render_files, fonts::write_render_file, fonts::caption_font
         ])
         // Fechou o editor: a janela separada do preview fecha junto (o app não fica aberto só com ela).
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                agent::stop(&window.state::<agent::AgentState>());
                 window.app_handle().exit(0);
             }
         })
-        .run(tauri::generate_context!())
+        .run(context())
         .expect("erro ao iniciar Social Video Editor");
 }
 

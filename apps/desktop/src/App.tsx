@@ -38,7 +38,12 @@ import { emptyHistory, mapHistory, record, redo, undo, type History } from "./li
 import Timeline, { type TrackFlag } from "./components/Timeline";
 import ProgramMonitor from "./components/ProgramMonitor";
 import AssemblyDialog from "./components/AssemblyDialog";
-import ExportDialog from "./components/ExportDialog";
+import ExportDialog, { type ExportRequest } from "./components/ExportDialog";
+import { AgentApproval, AgentBadge, useAgent } from "./components/AgentPanel";
+import { AGENT_KEY, AgentHost, type EditorApi } from "./lib/agentHost";
+import { frameAt } from "./lib/frame";
+import { loadLevels } from "./lib/loudness";
+import { analyzeReference, referenceFrames } from "./lib/reference";
 import StartScreen from "./components/StartScreen";
 import MixerPanel from "./components/MixerPanel";
 import SettingsDialog from "./components/SettingsDialog";
@@ -68,7 +73,7 @@ import { DEFAULT_DUCKING, validDucking } from "./lib/audio";
 import { makeTransition, mixTransitions, previousAdjacent, validTransition } from "./lib/transitions";
 import { endDrag, moveDrag, resolveDrop, type DragPayload, type DropSpot } from "./lib/dragMedia";
 import { forgetProject, loadRecent, projectFileName, rememberProject, setRecentThumb, thumbnailSource, type RecentProject, formatWhen } from "./lib/recent";
-import type { AssemblyPlan } from "./lib/autoassemble";
+import { applyPlan, type AssemblyPlan } from "./lib/autoassemble";
 
 type FileInfo = { exists: boolean; size: number };
 type PreviewMode = "program" | "source";
@@ -243,7 +248,13 @@ export default function App() {
     });
   }
 
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  // Assistente de IA (desligado até a pessoa ligar nas Configurações).
+  const editorApiRef = useRef<EditorApi | null>(null);
+  const [agent] = useState(() => new AgentHost(() => editorApiRef.current!));
+  const [agentWanted, setAgentWanted] = useState(() => localStorage.getItem(AGENT_KEY) === "1");
+  const [exportRequest, setExportRequest] = useState<ExportRequest | null>(null);
+  const { approval } = useAgent(agent);
+  const [settingsOpen, setSettingsOpen] = useState<false | "general" | "agent">(false);
 
   /** Mini-aba aberta no painel Propriedades. */
   const [propsTab, setPropsTab] = useState<PropsTab>("media");
@@ -352,7 +363,7 @@ export default function App() {
   }
 
   /** Adiciona arquivos do disco à biblioteca, pulando os que já estão nela. Retorna os que entraram. */
-  async function importPaths(paths: string[]) {
+  async function importPaths(paths: string[], waitDurations = false) {
     const known = new Set(media.map((item) => item.path?.toLowerCase()).filter(Boolean));
     const fresh = paths.filter((path) => !known.has(path.toLowerCase()));
     const repeated = paths.length - fresh.length;
@@ -370,7 +381,8 @@ export default function App() {
     setMedia((current) => [...current, ...additions]);
     setSelectedId((current) => current ?? additions[0].id);
     setNotice(`${additions.length} arquivo(s) importado(s)${repeated ? `; ${repeated} já estava(m) na biblioteca e foi(ram) ignorado(s)` : ""}.`);
-    void loadMediaDurations(additions);
+    const measuring = loadMediaDurations(additions);
+    if (waitDurations) await measuring;
     return additions;
   }
 
@@ -1683,28 +1695,7 @@ export default function App() {
   // ---- Montagem automática -------------------------------------------------------
   /** Coloca a montagem planejada na timeline como um único passo de desfazer. */
   function applyAssembly(plan: AssemblyPlan, narration: MediaItem | null) {
-    editTimeline((state) => {
-      // Timeline vazia: usa V1/A1. Senão (ou se travadas): trilhas novas, sem tocar no que já existe.
-      const reuse = state.clips.length === 0;
-      let tracksNext = state.tracks;
-      const pickTrack = (kind: TrackKind) => {
-        const existing = reuse ? firstTrackFor(tracksNext, kind) : null;
-        if (existing) return existing;
-        const created = newTrack(kind);
-        tracksNext = [...tracksNext, created];
-        return created;
-      };
-      const videoTrack = pickTrack("video");
-      const added: TimelineClip[] = plan.clips.map((clip) => ({
-        id: crypto.randomUUID(), mediaId: clip.mediaId, trackId: videoTrack.id, start: clip.start, duration: clip.duration, inPoint: 0,
-        ...(clip.speed && clip.speed !== 1 ? { speed: clip.speed } : {}),
-      }));
-      if (narration?.duration) {
-        const audioTrack = pickTrack("audio");
-        added.push({ id: crypto.randomUUID(), mediaId: narration.id, trackId: audioTrack.id, start: 0, duration: roundTime(narration.duration), inPoint: 0 });
-      }
-      return { ...state, tracks: tracksNext, clips: [...state.clips, ...added] };
-    });
+    editTimeline((state) => applyPlan(state, plan, narration));
     setAssemblyOpen(false);
     setSelectedClipId(null);
     setPlaying(false);
@@ -1717,7 +1708,7 @@ export default function App() {
 
   // ---- Atalhos de teclado --------------------------------------------------------
   function handleShortcut(event: KeyboardEvent) {
-    if (assemblyOpen || exportOpen || unsaved || settingsOpen || silenceClipId || speechOpen) return;
+    if (approval || assemblyOpen || exportOpen || unsaved || settingsOpen || silenceClipId || speechOpen) return;
     const ctrl = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
     // Atalhos de arquivo: valem também com o cursor num campo de texto.
@@ -1783,7 +1774,7 @@ export default function App() {
     };
   }
 
-  async function writeProject(path: string) {
+  async function writeProject(path: string): Promise<string> {
     const projectFilePath = path.toLowerCase().endsWith(".sveproj") ? path : `${path}.sveproj`;
     // Projeto ainda sem nome: passa a se chamar como o arquivo.
     const name = isUntitled(projectName) ? projectFileName(projectFilePath) : projectName;
@@ -1800,6 +1791,7 @@ export default function App() {
     lastFileSaveRef.current = Date.now();
     remember(projectFilePath, { name });
     void refreshThumb(projectFilePath, clips, media);
+    return projectFilePath;
   }
 
   /** Coloca o projeto atual no topo dos recentes. */
@@ -1820,12 +1812,19 @@ export default function App() {
         setNotice("Salvamento cancelado.");
         return false;
       }
-      await writeProject(path);
+      savedPathRef.current = await writeProject(path);
       return true;
     } catch (error) {
       setNotice(`Não foi possível salvar o projeto: ${String(error)}`);
       return false;
     }
+  }
+
+  /** Salvar pedido pelo Assistente e já aprovado: devolve o arquivo gravado (null = a pessoa desistiu). */
+  const savedPathRef = useRef<string | null>(null);
+  async function saveForAgent(path: string | null): Promise<string | null> {
+    if (path) return writeProject(path);
+    return await saveProjectAs() ? savedPathRef.current : null;
   }
 
   async function saveProject(): Promise<boolean> {
@@ -2117,7 +2116,29 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  const settingsDialog = settingsOpen && <SettingsDialog version={appVersion} recentCount={recent.length} onClose={() => setSettingsOpen(false)}
+  // ---- Assistente de IA ------------------------------------------------------------
+  const editorApi: EditorApi = {
+    screen, state: timelineRef.current, media, playhead: playheadRef.current, imageDuration: appSettings().imageDuration, ratio, projectName, projectPath, dirty,
+    blockedBy: exportOpen ? "Exportar" : unsaved ? "Salvar as alterações" : assemblyOpen ? "Montagem automática" : silenceClipId ? "Cortar silêncio" : speechOpen ? "Legendas da fala"
+      : recordOpen ? "Gravar narração" : cropTarget ? "Cortar mídia" : null,
+    startProject: () => startNewProject(),
+    edit: (next) => editTimeline(() => next),
+    undo: undoEdit,
+    setRatio, movePlayhead,
+    importPaths: (paths) => importPaths(paths, true),
+    listFolder: (folder) => invoke<string[]>("list_media_files", { folder }),
+    exists: async (path) => (await invoke<boolean[]>("paths_exist", { paths: [path] }))[0],
+    save: saveForAgent,
+    startExport: (request) => { setExportRequest(request); setExportOpen(true); },
+    analyzeReference, referenceFrames, levels: loadLevels,
+    frame: (at) => frameAt({ state: timelineRef.current, media, ratio, captionStyle }, at),
+  };
+  editorApiRef.current = editorApi;
+  useEffect(() => { localStorage.setItem(AGENT_KEY, agentWanted ? "1" : "0"); void agent.set(agentWanted); }, [agent, agentWanted]);
+  useEffect(() => () => { void agent.set(false); }, [agent]);
+  const agentApproval = approval && <AgentApproval key={approval.id} approval={approval} />;
+
+  const settingsDialog = settingsOpen && <SettingsDialog section={settingsOpen} agent={{ host: agent, wanted: agentWanted, onToggle: setAgentWanted }} version={appVersion} recentCount={recent.length} onClose={() => setSettingsOpen(false)}
     onResetPanels={resetPanels} onNotice={setNotice}
     onClearRecent={() => { recent.forEach((project) => forgetProject(project.path)); setRecent([]); setNotice("Lista de projetos recentes limpa (os arquivos continuam onde estão)."); }} />;
   const unsavedDialog = unsaved && <UnsavedDialog projectName={projectName} action={unsaved.action} saving={savingBeforeLeave}
@@ -2135,10 +2156,11 @@ export default function App() {
       onDiscardRecovery={(entry) => { removeBackup(entry.id); setRecoveries((list) => list.filter((item) => item.id !== entry.id)); }}
       onLocate={(project) => void locateRecent(project)}
       onForget={(project) => setRecent(forgetProject(project.path))}
-      onSettings={() => setSettingsOpen(true)} />
+      onSettings={() => setSettingsOpen("general")} />
     <div className="start-notice">{notice}</div>
     {settingsDialog}
     {unsavedDialog}
+    {agentApproval}
   </>;
 
   // Painéis encaixáveis (Biblioteca e Propriedades): ficam à esquerda ou à direita do centro.
@@ -2198,7 +2220,7 @@ export default function App() {
     <aside className="properties-panel panel">
       <div className="panel-heading dock-handle" onPointerDown={(event) => beginPanelDrag(event, "properties")} title="Arraste pelo título para mudar o painel de lugar"><div><span className="eyebrow">AJUSTES</span><h2>Propriedades</h2></div>
         <button className="icon-button small" title="Configurações do editor (duração das imagens e transições, salvamento, exportação…)"
-          onPointerDown={(event) => event.stopPropagation()} onClick={() => setSettingsOpen(true)}><Settings2 size={15} /></button></div>
+          onPointerDown={(event) => event.stopPropagation()} onClick={() => setSettingsOpen("general")}><Settings2 size={15} /></button></div>
       <div className="props-tabs" role="tablist" aria-label="Ajustes">
         {PROPS_TABS.map((tab) => <button key={tab.id} role="tab" aria-selected={propsTab === tab.id}
           className={`props-tab ${propsTab === tab.id ? "active" : ""} ${tab.needsClip && !visualClip ? "dim" : ""}`}
@@ -2271,12 +2293,13 @@ export default function App() {
             : "Salvo"}</span>
         </div>
         <div className="top-actions">
+          <AgentBadge host={agent} onTurnOff={() => setAgentWanted(false)} onSettings={() => setSettingsOpen("agent")} />
           <button className="button secondary" onClick={goHome} title="Fechar o projeto e voltar à tela inicial"><Home size={16} /> Início</button>
           <button className="button secondary" onClick={openProject} title="Abrir projeto (Ctrl+O)"><FolderOpen size={16} /> Abrir</button>
           <button className="button primary" onClick={() => void saveProject()} title="Salvar (Ctrl+S)"><Save size={16} /> Salvar</button>
           <button className="button secondary" onClick={() => void saveProjectAs()} title="Salvar como (Ctrl+Shift+S)">Salvar como</button>
           <button className="button primary" disabled={!clips.length} onClick={() => setExportOpen(true)} title="Gerar o vídeo final em MP4 (Ctrl+E)"><Download size={16} /> Exportar</button>
-          <button className="icon-button" title="Configurações" onClick={() => setSettingsOpen(true)}><Settings2 size={18} /></button>
+          <button className="icon-button" title="Configurações" onClick={() => setSettingsOpen("general")}><Settings2 size={18} /></button>
         </div>
       </header>
 
@@ -2446,6 +2469,7 @@ export default function App() {
       </div>}
       {unsavedDialog}
       {settingsDialog}
+      {agentApproval}
       {filesOver && <div className="files-over-hint">Solte os arquivos: em qualquer lugar entram na biblioteca; numa trilha da timeline, já entram no ponto onde soltar.</div>}
       {cropTarget && <div className="modal-backdrop crop-backdrop"><div className="crop-modal">
         <CropEditor target={cropTarget} onCancel={() => setCropTarget(null)} onApply={(crop) => { applyCrop(cropTarget.clipId, crop); setCropTarget(null); }} />
@@ -2454,8 +2478,8 @@ export default function App() {
         replaced={(from) => captions.length - placeCaptions(captions, [], from).length} onApply={applySpeech} onClose={() => setSpeechOpen(false)} />}
       {silenceClip && silenceItem && <SilenceDialog clip={silenceClip} item={silenceItem} state={timeline} onApply={cutSilence} onClose={() => setSilenceClipId(null)} />}
       {recordOpen && <RecordPanel onBegin={beginRecording} onFinish={finishRecording} onAbort={abortRecording} onClose={() => setRecordOpen(false)} />}
-      {exportOpen && <ExportDialog state={timeline} media={media} captionStyle={captionStyle} ratio={ratio} projectName={projectName}
-        onClose={() => setExportOpen(false)} onNotice={setNotice} />}
+      {exportOpen && <ExportDialog state={timeline} media={media} captionStyle={captionStyle} ratio={ratio} projectName={projectName} request={exportRequest}
+        onClose={() => { exportRequest?.onStatus({ stage: "cancelled" }); setExportRequest(null); setExportOpen(false); }} onNotice={setNotice} />}
       {assemblyOpen && <AssemblyDialog media={media} timelineHasClips={clips.length > 0} onClose={() => setAssemblyOpen(false)} onApply={applyAssembly} />}
     </div>
   );

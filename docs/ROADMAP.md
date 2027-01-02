@@ -29,9 +29,11 @@ A ordem pode mudar conforme o uso. Cada item é testado sozinho antes do próxim
 
 ### 0.6 — Assistente de IA
 
-- [ ] Controle do editor por agentes de IA (MCP), desligado por padrão.
-- [ ] Cada mudança do agente pode ser desfeita; salvar e exportar pedem aprovação.
-- [ ] Montagem de um vídeo a partir de instruções, usando a montagem automática.
+- [x] Controle do editor por agentes de IA (MCP), desligado por padrão.
+- [x] Cada mudança do agente pode ser desfeita; salvar e exportar pedem aprovação.
+- [x] Montagem de um vídeo a partir de instruções, usando a montagem automática.
+- [x] Análise de um vídeo de referência pelo agente (cortes, ritmo e imagens), para editar no mesmo estilo.
+- [x] Corte de silêncio pelo agente, com prévia das pausas antes de cortar.
 
 ### Em avaliação
 

@@ -47,6 +47,10 @@ Formatos de vídeo: 9:16, 16:9, 1:1, 4:5 e 3:4.
 
 O que vem a seguir está no [roadmap](docs/ROADMAP.md).
 
+## Assistente de IA (próxima versão)
+
+Um agente como o Claude Code pode editar o projeto aberto a partir dos seus pedidos, seguir o estilo de um vídeo de referência e cortar silêncios. Vem desligado, e salvar e exportar pedem a sua aprovação. Como ligar, usar e desfazer a ligação: [manual do Assistente](docs/ASSISTENTE.md).
+
 ## Comunidade
 
 Dúvidas, ideias e problemas: [Discord da Social Nexus](https://discord.gg/nEjHQzgz3d).
