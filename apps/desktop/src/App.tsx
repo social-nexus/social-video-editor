@@ -119,7 +119,7 @@ export default function App() {
   const [projectName, setProjectName] = useState("Projeto sem título");
   const [projectPath, setProjectPath] = useState<string | null>(null);
   const [ratio, setRatio] = useState(() => appSettings().defaultRatio);
-  const [appVersion, setAppVersion] = useState("0.2.0");
+  const [appVersion, setAppVersion] = useState("0.3.0");
   const [notice, setNotice] = useState("Seu espaço de edição está pronto.");
   const [assemblyOpen, setAssemblyOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
